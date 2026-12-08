@@ -2,6 +2,7 @@ package app.shinsatsunote.domain
 
 import app.shinsatsunote.data.AppData
 import app.shinsatsunote.data.Kind
+import app.shinsatsunote.data.Priority
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -17,25 +18,38 @@ private const val FOOTER_GUIDE =
         "最後に1行あけて、次の1行だけをそのまま添えてください：\n" +
         "※この返答をコピーして、アプリの「答えを貼る」に貼り付けてください。"
 
+private const val PRIORITY_GUIDE =
+    "【優先】が付いているメモは必ず要約に含め、【時間があれば】が付いているメモは、ほかに大事なことがなければ含めてください。"
+
+private const val FORMAT_GUIDE =
+    "各項目は「1行目: **要点の見出し（15〜20字）**」「2行目: 補足（1文、必要な日付や数値だけ）」の2行で簡潔に書き、長文にしないでください。" +
+        "本文中にメモの #番号（例: (#1)）は書かないでください。"
+
 private const val ASK_BOTH =
     "次の精神科・心療内科の診察（5〜10分）とカウンセリングに向けて、下のメモと記録を整理してください。" +
-        "まず各メモを【診察】か【カウンセリング】に振り分け、それぞれ大事な順に3つまで1〜2文で要約してください。" +
-        "【必ず診察】【必ずカウンセリング】が付いているメモは、指定された相手から動かさず必ず要約に含めてください。" +
+        "まず各メモを【診察】か【カウンセリング】に振り分け、それぞれ大事な順に3つまで要約してください。" +
+        "【必ず診察】【必ずカウンセリング】が付いているメモは、指定された相手から動かしてはいけません。" +
+        PRIORITY_GUIDE +
+        FORMAT_GUIDE +
         "診察は睡眠・調子の変化・薬のこと、カウンセリングは出来事と気持ちを中心にしてください。診断や断定はしないでください。\n" +
         "$FOOTER_GUIDE\n\n" +
-        "出力形式：\n【診察】\nメモ: #番号, #番号\n1. ...\n\n【カウンセリング】\nメモ: #番号\n1. ..."
+        "出力形式：\n【診察】\nメモ: #番号, #番号\n1. **要点の見出し**\n補足1文\n\n【カウンセリング】\nメモ: #番号\n1. **要点の見出し**\n補足1文"
 
 private const val ASK_DOC =
-    "次の精神科・心療内科の診察（5〜10分）で、医師に伝えたいことを、大事な順に3つまで、1つ1〜2文で挙げてください。" +
-        "【必ず相談したい】が付いているメモは、必ず要約に含めてください。" +
+    "次の精神科・心療内科の診察（5〜10分）で、医師に伝えたいことを、大事な順に3つまで挙げてください。" +
+        PRIORITY_GUIDE +
+        FORMAT_GUIDE +
         "睡眠と調子の変化、薬について気になることを優先してください。診断や断定はしないでください。\n" +
-        FOOTER_GUIDE
+        "$FOOTER_GUIDE\n\n" +
+        "出力形式：\n1. **要点の見出し**\n補足1文"
 
 private const val ASK_COUN =
     "次のカウンセリングで話したいことを、大事な順に3つまで挙げてください。" +
-        "【必ず相談したい】が付いているメモは、必ず要約に含めてください。" +
+        PRIORITY_GUIDE +
+        FORMAT_GUIDE +
         "出来事と、そのときの気持ちを中心にしてください。診断や断定はしないでください。\n" +
-        FOOTER_GUIDE
+        "$FOOTER_GUIDE\n\n" +
+        "出力形式：\n1. **要点の見出し**\n補足1文"
 
 /**
  * 渡す文を作る。指示文＋前回のアドバイス＋未相談のメモ＋前回からの記録。
@@ -52,7 +66,8 @@ fun buildAiPrompt(
     val days = kinds.map { daysSince(data.lastVisit(it)?.date, today) }.maxBy { it.size }
     var excluded = 0
 
-    val memoLines = data.memos.filter {
+    // 「AIに渡さない」メモは外す。優先度の高い順に並べる
+    val memoLines = data.memos.filter { !it.aiExcluded }.sortedByDescending { it.priority }.filter {
         if (looksLikeCrisis(it.text)) {
             excluded++
             false
@@ -61,10 +76,11 @@ fun buildAiPrompt(
         }
     }.joinToString("\n") { m ->
         val d = Instant.ofEpochMilli(m.createdAt).atZone(zone).toLocalDate().md()
-        val pin = when {
-            !m.pinned -> ""
-            both && m.kind != null -> "【必ず${Kind.label(m.kind)}】 "
-            else -> "【必ず相談したい】 "
+        val route = if (both && m.pinned && m.kind != null) "【必ず${Kind.label(m.kind)}】 " else ""
+        val pin = route + when (m.priority) {
+            Priority.HIGH -> "【優先】 "
+            Priority.LOW -> "【時間があれば】 "
+            else -> ""
         }
         if (both) "[#${m.id}] $pin$d ${m.text}" else "$pin$d ${m.text}"
     }.ifEmpty { "(なし)" }
@@ -156,4 +172,64 @@ fun parseAiAnswer(raw: String, kinds: List<String>): ParsedAi {
         if (kept.isNotEmpty()) summaries[kind] = kept
     }
     return ParsedAi(summaries, tags)
+}
+
+/** 画面表示用に構造化したAI整理の1項目 */
+data class AiSummaryItem(val number: String?, val heading: String, val body: String)
+
+private val ITEM_HEAD = Regex("""^[ \t]*(?:(\d+)[.．)）]|([・\-*•]))[ \t]+(.*)$""")
+private val INLINE_MEMO_REF = Regex("""[ \t]*[（(\[]\s*(?:メモ\s*[:：]\s*)?#\d+(?:\s*[,、・\s]+#\d+)*\s*[）)\]]""")
+private val BOLD_LEAD = Regex("""^\*\*(.+?)\*\*(?:[：:\s　]+(.*))?$""")
+private val COLON_LEAD = Regex("""^([^。、\n]{2,28})[：:][ \t　]*(.+)$""")
+
+private fun cleanSummaryText(s: String): String =
+    INLINE_MEMO_REF.replace(s, "")
+        .replace("**", "")
+        .replace(Regex("""[ \t]{2,}"""), " ")
+        .replace(" 。", "。")
+        .trim()
+
+/**
+ * 保存済みのAI整理テキストを、見やすい項目リスト（番号・見出し・補足）に分解する。
+ * 本文中の (#1, #5) などのメモ番号参照や Markdown の ** 記号は表示用に取り除く。
+ */
+fun parseAiSummaryItems(text: String): List<AiSummaryItem> {
+    val lines = text.replace("\r\n", "\n").lines()
+    val rawItems = mutableListOf<Pair<String?, MutableList<String>>>()
+    for (rawLine in lines) {
+        val line = rawLine.trim()
+        if (line.isEmpty()) continue
+        val m = ITEM_HEAD.matchEntire(line)
+        if (m != null) {
+            val num = m.groupValues[1].takeIf { it.isNotEmpty() }
+            rawItems += num to mutableListOf(m.groupValues[3].trim())
+        } else if (rawItems.isNotEmpty()) {
+            rawItems.last().second += line
+        } else {
+            rawItems += null to mutableListOf(line)
+        }
+    }
+    return rawItems.mapNotNull { (num, itemLines) ->
+        val first = itemLines.first()
+        val rest = itemLines.drop(1).joinToString("\n") { cleanSummaryText(it) }.trim()
+        val bold = BOLD_LEAD.matchEntire(first)
+        val (heading, body) = when {
+            bold != null -> {
+                val h = cleanSummaryText(bold.groupValues[1])
+                val tail = cleanSummaryText(bold.groupValues[2])
+                val b = listOf(tail, rest).filter { it.isNotEmpty() }.joinToString("\n")
+                h to b
+            }
+            rest.isNotEmpty() -> {
+                cleanSummaryText(first) to rest
+            }
+            else -> {
+                val cleaned = cleanSummaryText(first)
+                val colon = COLON_LEAD.matchEntire(cleaned)
+                if (colon != null) colon.groupValues[1].trim() to colon.groupValues[2].trim()
+                else "" to cleaned
+            }
+        }
+        if (heading.isEmpty() && body.isEmpty()) null else AiSummaryItem(num, heading, body)
+    }
 }

@@ -43,6 +43,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.shinsatsunote.data.AppData
+import app.shinsatsunote.data.AppSettings
+import app.shinsatsunote.data.ReminderKind
 import app.shinsatsunote.domain.hm
 import app.shinsatsunote.domain.mdw
 import app.shinsatsunote.domain.parseDate
@@ -52,6 +54,7 @@ import app.shinsatsunote.ui.components.AppIconButton
 import app.shinsatsunote.ui.components.AppSheet
 import app.shinsatsunote.ui.components.NoteField
 import app.shinsatsunote.ui.components.PrimaryButton
+import app.shinsatsunote.ui.components.ReminderBellButton
 import app.shinsatsunote.ui.components.SheetActions
 import app.shinsatsunote.ui.components.SubButton
 import app.shinsatsunote.ui.icons.AppIcons
@@ -63,7 +66,7 @@ private val WORDS = listOf("とてもつらい", "つらい", "ふつう", "少�
 
 /** 調子の画面(2ページ)。id があればその記録を直す */
 @Composable
-fun ConditionScreen(vm: AppViewModel, data: AppData, date: String, id: Long?, onBack: () -> Unit) {
+fun ConditionScreen(vm: AppViewModel, data: AppData, settings: AppSettings, date: String, id: Long?, onBack: () -> Unit) {
     val editing = id?.let { i -> data.conditionsOn(date).firstOrNull { it.id == i } }
     var page by rememberSaveable { mutableStateOf(1) }
     var mind by rememberSaveable { mutableStateOf(editing?.mind) }
@@ -88,6 +91,12 @@ fun ConditionScreen(vm: AppViewModel, data: AppData, date: String, id: Long?, on
                     )
                 }
             }
+            ReminderBellButton(
+                kind = ReminderKind.CONDITION,
+                enabled = settings.remindCondOn,
+                onToggle = { vm.setRemindOn(ReminderKind.CONDITION, it, showToast = true) },
+                onDenied = { vm.toast("通知が許可されていないため、お知らせはオフのままです。端末の設定から許可できます") },
+            )
             if (editing != null) {
                 AppIconButton(AppIcons.Trash, "この調子の記録を削除", { vm.deleteCondition(editing); onBack() })
             }

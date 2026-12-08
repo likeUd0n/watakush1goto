@@ -72,12 +72,12 @@ fun RecordScreen(
     onOpenVisitTab: () -> Unit,
     onHelp: () -> Unit,
     onRecordVisit: (kind: String, date: String) -> Unit,
+    onAddMemo: () -> Unit,
 ) {
     val today = LocalDate.now()
     val selected by vm.selectedDate.collectAsState()
     val day = if (selected > today) today else selected
     val k = day.key()
-    var addMemo by remember { mutableStateOf(false) }
     val c = AppTheme.colors
 
     ScreenColumn {
@@ -123,11 +123,7 @@ fun RecordScreen(
         val sr = data.sleeps[k]
         EntryButton(
             title = sr?.let { durJ(it.nightMin) } ?: "睡眠",
-            subtitle = when {
-                sr == null -> "未記録"
-                sr.napMin > 0 -> "二度寝 ${durJ(sr.napMin)}"
-                else -> null
-            },
+            subtitle = if (sr != null && sr.napMin > 0) "二度寝 ${durJ(sr.napMin)}" else null,
             icon = AppIcons.Moon,
             muted = sr == null,
             onClick = { onOpenSleep(k) },
@@ -147,9 +143,10 @@ fun RecordScreen(
                 title = "調子",
                 onClick = { onOpenCondition(k, null) },
                 icon = AppIcons.Smile,
-                subtitle = "未記録",
                 muted = true,
-                modifier = Modifier.coachTarget(CoachId.CONDITION, coachTargets),
+                modifier = Modifier
+                    .coachTarget(CoachId.CONDITION, coachTargets)
+                    .semantics { contentDescription = "調子 未記録" },
             )
         } else {
             ConditionBox(
@@ -194,18 +191,10 @@ fun RecordScreen(
                             CountText("${data.memos.size}件")
                         }
                     }
-                    AppIconButton(AppIcons.Plus, "話すことを追加", { addMemo = true })
+                    AppIconButton(AppIcons.Plus, "話すことを追加", onAddMemo)
                 }
             }
         }
-    }
-
-    if (addMemo) {
-        MemoAddSheet(
-            kinds = settings.kinds,
-            onDismiss = { addMemo = false },
-            onAdd = { text, kind, pinned -> vm.addMemo(text, kind, pinned); addMemo = false },
-        )
     }
 }
 
@@ -289,33 +278,6 @@ private fun ConditionBox(
                     Chevron()
                 }
             }
-        }
-    }
-}
-
-/** 話すことを追加するシート */
-@Composable
-fun MemoAddSheet(
-    kinds: List<String>,
-    onDismiss: () -> Unit,
-    onAdd: (text: String, kind: String?, pinned: Boolean) -> Unit,
-) {
-    var text by remember { mutableStateOf("") }
-    var kind by remember { mutableStateOf<String?>(null) }
-    var pinned by remember { mutableStateOf(false) }
-    AppSheet("話すことを追加", onDismiss) {
-        if (kinds.isNotEmpty()) {
-            MemoRoutingChips(
-                kinds = kinds,
-                kind = kind,
-                pinned = pinned,
-                onChange = { k, p -> kind = k; pinned = p },
-            )
-        }
-        NoteField(text, { text = it }, label = "話すこと", autoFocus = true)
-        SheetActions {
-            SubButton("やめる", onDismiss)
-            PrimaryButton("追加", { onAdd(text, kind, pinned) }, icon = AppIcons.Check, enabled = text.isNotBlank())
         }
     }
 }

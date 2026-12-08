@@ -36,6 +36,7 @@ fun BackupData.toJson(exportedAt: Long = System.currentTimeMillis()): String = J
     put("consult_memos", JSONArray(memos.map {
         JSONObject().put("text", it.text).putOpt("kind", it.kind).put("createdAt", it.createdAt)
             .putOpt("talkedAt", it.talkedAt).put("pinned", it.pinned)
+            .put("priority", it.priority).put("aiExcluded", it.aiExcluded)
     }))
     put("visits", JSONArray(visits.map {
         JSONObject().put("date", it.date).put("kind", it.kind).put("talkedSummary", it.talkedSummary)
@@ -83,6 +84,9 @@ fun parseBackup(json: String): BackupData {
                     it.getLong("createdAt"),
                     it.longOrNull("talkedAt"),
                     it.optBoolean("pinned", false),
+                    // 優先度がない古い書き出しは、「優先」(pinned)を「高」として読む
+                    it.optInt("priority", if (it.optBoolean("pinned", false)) Priority.HIGH else Priority.NORMAL),
+                    it.optBoolean("aiExcluded", false),
                 )
             },
             visits = list("visits") {

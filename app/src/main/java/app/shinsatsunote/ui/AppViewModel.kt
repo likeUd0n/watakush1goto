@@ -1,6 +1,7 @@
 package app.shinsatsunote.ui
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -8,14 +9,24 @@ import app.shinsatsunote.data.AppData
 import app.shinsatsunote.data.Appointment
 import app.shinsatsunote.data.AppDatabase
 import app.shinsatsunote.data.AppSettings
+import app.shinsatsunote.data.AutoBackupOutcome
+import app.shinsatsunote.data.AutoBackupScheduler
 import app.shinsatsunote.data.BackupFormatException
+import app.shinsatsunote.data.formatTreeUriLabel
+import app.shinsatsunote.data.hasPersistableTreePermission
+import app.shinsatsunote.data.isAutoBackupOverdue
 import app.shinsatsunote.data.parseBackup
+import app.shinsatsunote.data.runAutoBackup
 import app.shinsatsunote.data.toJson
 import app.shinsatsunote.data.ConditionRecord
 import app.shinsatsunote.data.ConsultMemo
+import app.shinsatsunote.data.ReminderKind
+import app.shinsatsunote.data.ReminderScheduler
 import app.shinsatsunote.data.Repository
 import app.shinsatsunote.data.SettingsRepository
 import app.shinsatsunote.data.SleepRecord
+import app.shinsatsunote.data.VisitInterval
+import app.shinsatsunote.domain.hm
 import app.shinsatsunote.domain.looksLikeCrisis
 import app.shinsatsunote.domain.parseAiAnswer
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -53,6 +65,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 診察タブのモード("prep" = 準備 / "show" = 見せる) */
     val visitMode = MutableStateFlow("prep")
+
+    init {
+        // 省電力等で深夜のアラームが飛んでいた場合、起動時に1日1回分を補完する
+        viewModelScope.launch {
+            val s = settingsRepo.settings.first()
+            if (s.autoBackupOn && s.autoBackupTreeUri.isNotBlank()) {
+                AutoBackupScheduler.schedule(getApplication())
+                if (isAutoBackupOverdue(s.autoBackupLastAt, System.currentTimeMillis())) {
+                    runAutoBackup(getApplication(), force = false)
+                }
+            }
+        }
+    }
 
     fun toast(message: String, undo: (suspend () -> Unit)? = null) {
         toastChannel.trySend(Toast(message, undo))
@@ -107,18 +132,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- 話すこと ----
-    fun addMemo(text: String, kind: String? = null, pinned: Boolean = false) = viewModelScope.launch {
-        val t = text.trim()
+    /** draft は文と指定だけを入れたもの。id・日時はここで決める */
+    fun addMemo(draft: ConsultMemo) = viewModelScope.launch {
+        val t = draft.text.trim()
         if (t.isEmpty()) return@launch
-        repo.addMemo(t, kind, pinned)
+        repo.addMemo(draft.copy(id = 0, text = t, createdAt = System.currentTimeMillis()))
         if (!checkCrisis(t)) toast("話すことに追加しました")
     }
 
-    fun updateMemo(memo: ConsultMemo, text: String, kind: String?, pinned: Boolean = memo.pinned) = viewModelScope.launch {
-        val t = text.trim()
-        if (t.isEmpty() || (t == memo.text && kind == memo.kind && pinned == memo.pinned)) return@launch
-        repo.updateMemo(memo.copy(text = t, kind = kind, pinned = pinned))
-        if (!checkCrisis(t)) toast("直しました")
+    /** edited は memo に直した文と指定を入れたもの */
+    fun updateMemo(memo: ConsultMemo, edited: ConsultMemo) = viewModelScope.launch {
+        val next = edited.copy(text = edited.text.trim())
+        if (next.text.isEmpty() || next == memo) return@launch
+        repo.updateMemo(next)
+        if (!checkCrisis(next.text)) toast("直しました")
     }
 
     fun deleteMemo(memo: ConsultMemo) = viewModelScope.launch {
@@ -132,9 +159,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- 診察・カウンセリング ----
+    // 記録するシートのアドバイス下書き（閉じても消えないよう保持し、保存時にクリアする）
+    private val visitDrafts = mutableMapOf<String, String>()
+
+    fun getVisitDraft(kind: String): String = visitDrafts[kind].orEmpty()
+
+    fun setVisitDraft(kind: String, text: String) {
+        if (text.isBlank()) visitDrafts.remove(kind) else visitDrafts[kind] = text
+    }
+
     fun recordVisit(kind: String, date: String, talkedIds: Set<Long>, feedback: String, next: Appointment?) =
         viewModelScope.launch {
             repo.recordVisit(kind, date, talkedIds, feedback.trim(), next)
+            visitDrafts.remove(kind)
             toast("記録しました")
         }
 
@@ -156,9 +193,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ---- 設定 ----
     fun setUse(kind: String, on: Boolean) = viewModelScope.launch { settingsRepo.setUse(kind, on) }
 
+    fun setVisitInterval(kind: String, interval: VisitInterval) = viewModelScope.launch {
+        settingsRepo.setVisitInterval(kind, interval)
+    }
+
     fun setOnboardingDone() = viewModelScope.launch { settingsRepo.setOnboardingDone() }
 
     fun setAiGuideDone() = viewModelScope.launch { settingsRepo.setAiGuideDone() }
+
+    fun setRemindOn(kind: ReminderKind, on: Boolean, showToast: Boolean = false) = viewModelScope.launch {
+        settingsRepo.setRemindOn(kind, on)
+        val app = getApplication<Application>()
+        val timeMin = settings.value?.remindMin(kind)
+            ?: if (kind == ReminderKind.SLEEP) AppSettings.DEFAULT_REMIND_SLEEP_MIN else AppSettings.DEFAULT_REMIND_COND_MIN
+        if (on) {
+            ReminderScheduler.ensureChannel(app)
+            ReminderScheduler.schedule(app, kind, timeMin)
+            if (showToast) toast("${kind.label}のお知らせをオンにしました（毎日 ${hm(timeMin)}。時刻は設定で変えられます）")
+        } else {
+            ReminderScheduler.cancel(app, kind)
+            if (showToast) toast("${kind.label}のお知らせをオフにしました")
+        }
+    }
+
+    fun setRemindMin(kind: ReminderKind, minutes: Int) = viewModelScope.launch {
+        settingsRepo.setRemindMin(kind, minutes)
+        if (settings.value?.remindOn(kind) == true) {
+            ReminderScheduler.schedule(getApplication(), kind, minutes)
+        }
+    }
 
     /** 選んだ場所(SAF)に JSON を書き出す */
     fun exportBackup(uri: Uri) = viewModelScope.launch {
@@ -169,6 +232,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }.isSuccess
         toast(if (ok) "書き出しました" else "書き出せませんでした")
+    }
+
+    /** 自動バックアップのオン／オフ（既存フォルダの権限が有効ならそのまま再開） */
+    fun setAutoBackupOn(on: Boolean) = viewModelScope.launch {
+        val app = getApplication<Application>()
+        settingsRepo.setAutoBackupOn(on)
+        if (on) {
+            AutoBackupScheduler.schedule(app)
+            val outcome = runAutoBackup(app, force = true)
+            if (outcome is AutoBackupOutcome.Saved) {
+                toast("自動バックアップをオンにしました（${outcome.fileName}）")
+            } else if (outcome is AutoBackupOutcome.Failed) {
+                toast("自動保存できませんでした（${outcome.reason}）")
+            }
+        } else {
+            AutoBackupScheduler.cancel(app)
+            toast("自動バックアップをオフにしました")
+        }
+    }
+
+    /** SAF で選んだフォルダを自動バックアップ先に設定してオンにする */
+    fun setAutoBackupFolder(treeUri: Uri) = viewModelScope.launch {
+        val app = getApplication<Application>()
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val persisted = runCatching {
+            app.contentResolver.takePersistableUriPermission(treeUri, flags)
+        }.isSuccess
+        if (!persisted && !hasPersistableTreePermission(app, treeUri)) {
+            toast("このフォルダは自動保存先に選べませんでした")
+            return@launch
+        }
+        val label = formatTreeUriLabel(treeUri)
+        settingsRepo.setAutoBackupFolder(treeUri.toString(), label)
+        settingsRepo.setAutoBackupOn(true)
+        AutoBackupScheduler.schedule(app)
+        when (val outcome = runAutoBackup(app, force = true)) {
+            is AutoBackupOutcome.Saved -> toast("自動バックアップを設定しました（${outcome.fileName}）")
+            is AutoBackupOutcome.Failed -> toast("保存できませんでした（${outcome.reason}）")
+            AutoBackupOutcome.Skipped -> toast("自動バックアップを設定しました")
+        }
+    }
+
+    /** 自動バックアップを今すぐ実行する */
+    fun runAutoBackupNow() = viewModelScope.launch {
+        when (val outcome = runAutoBackup(getApplication(), force = true)) {
+            is AutoBackupOutcome.Saved -> toast("保存しました（${outcome.fileName}）")
+            is AutoBackupOutcome.Failed -> toast("保存できませんでした（${outcome.reason}）")
+            AutoBackupOutcome.Skipped -> toast("自動バックアップがオフです")
+        }
+    }
+
+    fun hasValidAutoBackupFolder(settings: AppSettings): Boolean {
+        if (settings.autoBackupTreeUri.isBlank()) return false
+        return hasPersistableTreePermission(getApplication(), Uri.parse(settings.autoBackupTreeUri))
     }
 
     /** JSON を読み込んで今のデータに足す */

@@ -51,6 +51,7 @@ import app.shinsatsunote.data.AppSettings
 import app.shinsatsunote.data.Appointment
 import app.shinsatsunote.data.ConsultMemo
 import app.shinsatsunote.data.Kind
+import app.shinsatsunote.data.Priority
 import app.shinsatsunote.domain.daysLeft
 import app.shinsatsunote.domain.hm
 import app.shinsatsunote.domain.key
@@ -89,12 +90,22 @@ fun ConsultMemo.createdDate(): LocalDate = Instant.ofEpochMilli(createdAt).atZon
 /** 日付の欄。押すとカレンダーを出す。null は未定 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DateField(label: String, value: LocalDate?, onChange: (LocalDate?) -> Unit, modifier: Modifier = Modifier) {
+fun DateField(
+    label: String,
+    value: LocalDate?,
+    onChange: (LocalDate?) -> Unit,
+    modifier: Modifier = Modifier,
+    defaultNextMonth: Boolean = false,
+    baseDate: LocalDate = LocalDate.now(),
+) {
     var open by remember { mutableStateOf(false) }
     FieldCell(label, value?.let { "${it.year}/${it.mdw()}" } ?: "未定", modifier) { open = true }
     if (open) {
+        val initial = value ?: if (defaultNextMonth) baseDate.plusMonths(1) else baseDate
+        val initialMillis = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val state = rememberDatePickerState(
-            initialSelectedDateMillis = (value ?: LocalDate.now()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            initialSelectedDateMillis = initialMillis,
+            initialDisplayedMonthMillis = initialMillis,
         )
         DatePickerDialog(
             onDismissRequest = { open = false },
@@ -112,15 +123,23 @@ fun DateField(label: String, value: LocalDate?, onChange: (LocalDate?) -> Unit, 
 
 /** 時刻の欄。押すと5分きざみのホイールを出す。null は未定 */
 @Composable
-fun TimeField(label: String, value: Int?, onChange: (Int?) -> Unit, modifier: Modifier = Modifier) {
+fun TimeField(
+    label: String,
+    value: Int?,
+    onChange: (Int?) -> Unit,
+    modifier: Modifier = Modifier,
+    openExternal: Boolean = false,
+    onDismissExternal: () -> Unit = {},
+) {
     var open by remember { mutableStateOf(false) }
     FieldCell(label, value?.let(::hm) ?: "--:--", modifier) { open = true }
-    if (open) {
+    if (open || openExternal) {
         TimeWheelSheet(
             title = label,
             slots = listOf(TimeSlot(label, value ?: 10 * 60)),
-            onDismiss = { open = false },
-            onConfirm = { onChange(it[0]); open = false },
+            dismissLabel = if (openExternal) "時刻なし" else null,
+            onDismiss = { open = false; onDismissExternal() },
+            onConfirm = { onChange(it[0]); open = false; onDismissExternal() },
         )
     }
 }
@@ -138,12 +157,80 @@ private fun FieldCell(label: String, text: String, modifier: Modifier, onClick: 
     }
 }
 
-/** 日付・時刻の2つ並び(.times) */
+/** 日付・時刻の2つ並び(.times)。autoOpenTime=true なら日付決定後に時刻ホイールを自動で開く */
 @Composable
-fun DateTimeRow(date: LocalDate?, time: Int?, onDate: (LocalDate?) -> Unit, onTime: (Int?) -> Unit) {
+fun DateTimeRow(
+    date: LocalDate?,
+    time: Int?,
+    onDate: (LocalDate?) -> Unit,
+    onTime: (Int?) -> Unit,
+    autoOpenTime: Boolean = false,
+    defaultNextMonth: Boolean = false,
+    baseDate: LocalDate = LocalDate.now(),
+) {
+    var autoTimeOpen by remember { mutableStateOf(false) }
+    fun pickDate(d: LocalDate?) {
+        onDate(d)
+        if (autoOpenTime && d != null && time == null) autoTimeOpen = true
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        DateField("日付", date, onDate, Modifier.weight(1f))
-        TimeField("時刻", time, onTime, Modifier.weight(1f))
+        DateField(
+            label = "日付",
+            value = date,
+            onChange = ::pickDate,
+            modifier = Modifier.weight(1f),
+            defaultNextMonth = defaultNextMonth,
+            baseDate = baseDate,
+        )
+        TimeField(
+            label = "時刻",
+            value = time,
+            onChange = onTime,
+            modifier = Modifier.weight(1f),
+            openExternal = autoTimeOpen,
+            onDismissExternal = { autoTimeOpen = false },
+        )
+    }
+}
+
+/** ヘッダー横などに置くコンパクトな日付選択ピル */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CompactDatePill(value: LocalDate, onChange: (LocalDate) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val c = AppTheme.colors
+    Surface(
+        onClick = { open = true },
+        shape = RoundedCornerShape(999.dp),
+        color = c.paper,
+        border = BorderStroke(1.dp, c.line),
+        modifier = Modifier.heightIn(min = 36.dp).semantics { contentDescription = "日付 ${value.year}/${value.mdw()}" },
+    ) {
+        Text(
+            "${value.year}/${value.mdw()}",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = c.ink,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+        )
+    }
+    if (open) {
+        val initialMillis = value.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = initialMillis,
+            initialDisplayedMonthMillis = initialMillis,
+        )
+        DatePickerDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                TextButton({
+                    state.selectedDateMillis?.let { onChange(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
+                    open = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton({ open = false }) { Text("やめる") } },
+            colors = DatePickerDefaults.colors(containerColor = AppTheme.colors.surface),
+        ) { DatePicker(state, showModeToggle = false, colors = DatePickerDefaults.colors(containerColor = AppTheme.colors.surface)) }
     }
 }
 
@@ -217,7 +304,14 @@ fun AppointmentsSheet(vm: AppViewModel, data: AppData, settings: AppSettings, on
                     )
                     if (dates[k] != null) MiniButton("消す", { dates[k] = null; times[k] = null }, tone = Tone.Warm)
                 }
-                DateTimeRow(dates[k], times[k], { dates[k] = it }, { times[k] = it })
+                DateTimeRow(
+                    date = dates[k],
+                    time = times[k],
+                    onDate = { dates[k] = it },
+                    onTime = { times[k] = it },
+                    autoOpenTime = true,
+                    defaultNextMonth = true,
+                )
             }
             SheetActions {
                 SubButton("戻る", { editing = false })
@@ -248,19 +342,65 @@ fun VisitFormSheet(
     val kinds = settings.kinds
     val both = kinds.size >= 2
     var kind by remember { mutableStateOf(kind0) }
-    var date by remember { mutableStateOf<LocalDate?>(parseDate(date0)) }
+    var date by remember { mutableStateOf(parseDate(date0)) }
     fun defaultChecks(k: String) = data.memos.filter { !both || it.kind == null || it.kind == k }.map { it.id }.toSet()
     var checked by remember { mutableStateOf(defaultChecks(kind0)) }
-    var feedback by remember { mutableStateOf("") }
-    var nextDate by remember { mutableStateOf<LocalDate?>(null) }
+    var feedback by remember { mutableStateOf(vm.getVisitDraft(kind0)) }
+    var nextDateEdited by remember { mutableStateOf(false) }
+    var nextDate by remember { mutableStateOf(settings.interval(kind0).nextDate(date)) }
     var nextTime by remember { mutableStateOf<Int?>(null) }
     val c = AppTheme.colors
 
-    AppSheet("記録する", onDismiss) {
+    AppSheet(
+        title = "記録する",
+        onDismiss = onDismiss,
+        headerEnd = {
+            CompactDatePill(date) { picked ->
+                date = picked
+                if (!nextDateEdited) nextDate = settings.interval(kind).nextDate(picked)
+            }
+        },
+    ) {
         if (both) {
-            Segmented(kinds.map { it to Kind.label(it) }, kind, { kind = it; checked = defaultChecks(it) }, Modifier.fillMaxWidth())
+            Segmented(
+                options = kinds.map { it to Kind.label(it) },
+                selected = kind,
+                onSelect = { nextKind ->
+                    vm.setVisitDraft(kind, feedback)
+                    kind = nextKind
+                    checked = defaultChecks(nextKind)
+                    feedback = vm.getVisitDraft(nextKind)
+                    if (!nextDateEdited) nextDate = settings.interval(nextKind).nextDate(date)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
-        DateField("日付", date, { date = it }, Modifier.fillMaxWidth())
+        Text("アドバイス", style = MaterialTheme.typography.titleSmall)
+        NoteField(
+            value = feedback,
+            onValueChange = {
+                feedback = it
+                vm.setVisitDraft(kind, it)
+            },
+            label = "アドバイス",
+            placeholder = "言われたこと・気になったことをメモ",
+            minLines = 3,
+        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("次の予定（決まっていれば）", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            if (nextDate != null) {
+                MiniButton("消す", { nextDate = null; nextTime = null; nextDateEdited = true }, tone = Tone.Warm)
+            }
+        }
+        DateTimeRow(
+            date = nextDate,
+            time = nextTime,
+            onDate = { nextDate = it; nextDateEdited = true },
+            onTime = { nextTime = it },
+            autoOpenTime = true,
+            defaultNextMonth = true,
+            baseDate = date,
+        )
         if (data.memos.isNotEmpty()) {
             Text("話したこと（外したものは次回へ残ります）", style = MaterialTheme.typography.titleSmall)
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(c.paper).padding(horizontal = 4.dp)) {
@@ -281,16 +421,12 @@ fun VisitFormSheet(
                 }
             }
         }
-        Text("アドバイス", style = MaterialTheme.typography.titleSmall)
-        NoteField(feedback, { feedback = it }, label = "アドバイス", minLines = 3)
-        Text("次の予定（決まっていれば）", style = MaterialTheme.typography.titleSmall)
-        DateTimeRow(nextDate, nextTime, { nextDate = it }, { nextTime = it })
         SheetActions {
             SubButton("やめる", onDismiss)
             PrimaryButton("保存", {
                 vm.recordVisit(
                     kind = kind,
-                    date = (date ?: LocalDate.now()).key(),
+                    date = date.key(),
                     talkedIds = checked,
                     feedback = feedback,
                     next = nextDate?.let { Appointment(kind, it.key(), nextTime) },
@@ -340,20 +476,9 @@ fun VisitsSheet(
     }
 }
 
-/** 相談メモの振り分け指定バッジ(診察・カウンセリング・優先) */
+/** 相談メモの小さな印(.pill) */
 @Composable
-fun PinBadge(kind: String?, both: Boolean) {
-    val c = AppTheme.colors
-    val col = when {
-        both && kind == Kind.COUN -> c.warm
-        both && kind == Kind.DOC -> c.accent
-        else -> c.warm
-    }
-    val label = when {
-        both && kind == Kind.DOC -> "診察"
-        both && kind == Kind.COUN -> "カウンセリング"
-        else -> "優先"
-    }
+fun MemoPill(label: String, col: Color) {
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = col.copy(alpha = 0.14f),
@@ -369,78 +494,64 @@ fun PinBadge(kind: String?, both: Boolean) {
     }
 }
 
-/** 相談メモの振り分け指定チップ(追加・編集で共用) */
+/**
+ * 相談メモの印を並べる。相手の固定指定・優先度(高/低)・AIに渡さない。
+ * forShow は相手に見せる画面用で、優先度「高」だけを出す
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MemoRoutingChips(
-    kinds: List<String>,
-    kind: String?,
-    pinned: Boolean,
-    onChange: (kind: String?, pinned: Boolean) -> Unit,
-) {
+fun MemoBadges(m: ConsultMemo, both: Boolean, forShow: Boolean = false) {
     val c = AppTheme.colors
-    val both = kinds.size >= 2
-    val options: List<Triple<String, Pair<String?, Boolean>, Color>> = if (both) {
-        listOf(
-            Triple("おまかせ", (null to false), c.accent),
-            Triple("診察", (Kind.DOC to true), c.accent),
-            Triple("カウンセリング", (Kind.COUN to true), c.warm),
-        )
-    } else {
-        val targetKind = kinds.firstOrNull()
-        listOf(
-            Triple("普通", (targetKind to false), c.accent),
-            Triple("優先", (targetKind to true), c.warm),
-        )
+    val pills = buildList {
+        if (!forShow && both && m.kind != null) {
+            if (m.pinned) {
+                add((if (m.kind == Kind.COUN) "カウンセリング" else "診察") to (if (m.kind == Kind.COUN) c.warm else c.accent))
+            }
+        }
+        when (m.priority) {
+            Priority.HIGH -> add("優先度 高" to c.warm)
+            Priority.LOW -> if (!forShow) add("優先度 低" to c.muted)
+        }
+        if (!forShow && m.aiExcluded) add("AIに渡さない" to c.muted)
     }
+    if (pills.isEmpty()) {
+        if (!forShow && both && m.kind != null) KindBadge(m.kind)
+        return
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!forShow && both && m.kind != null && !m.pinned) KindBadge(m.kind)
+        pills.forEach { (label, col) -> MemoPill(label, col) }
+    }
+}
+
+/** 見出しつきの選択チップ(.chips)。1つだけ選べる */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ChoiceChips(title: String, options: List<Pair<String, Color>>, selected: Int, onSelect: (Int) -> Unit) {
+    val c = AppTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("振り分け指定", style = MaterialTheme.typography.titleSmall)
+        Text(title, style = MaterialTheme.typography.titleSmall)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            options.forEach { (label, value, activeCol) ->
-                val selected = if (both) {
-                    if (value.second) pinned && kind == value.first else !pinned
-                } else {
-                    pinned == value.second
-                }
+            options.forEachIndexed { i, (label, activeCol) ->
+                val on = i == selected
                 Surface(
-                    onClick = { onChange(value.first, value.second) },
+                    onClick = { onSelect(i) },
                     shape = RoundedCornerShape(999.dp),
-                    color = if (selected) activeCol.copy(alpha = 0.14f) else c.surface,
-                    border = BorderStroke(1.dp, if (selected) activeCol.copy(alpha = 0.55f) else c.line),
+                    color = if (on) activeCol.copy(alpha = 0.14f) else c.surface,
+                    border = BorderStroke(1.dp, if (on) activeCol.copy(alpha = 0.55f) else c.line),
                 ) {
                     Text(
                         label,
                         fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) activeCol else c.muted,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                        color = if (on) activeCol else c.muted,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     )
                 }
             }
-        }
-    }
-}
-
-// ---- 話すことを直す ----
-@Composable
-fun MemoEditSheet(vm: AppViewModel, memo: ConsultMemo, kinds: List<String>, onDismiss: () -> Unit) {
-    var text by remember { mutableStateOf(memo.text) }
-    var kind by remember { mutableStateOf(memo.kind) }
-    var pinned by remember { mutableStateOf(memo.pinned) }
-    AppSheet("話すことを直す", onDismiss) {
-        MemoRoutingChips(
-            kinds = kinds,
-            kind = kind,
-            pinned = pinned,
-            onChange = { k, p -> kind = k; pinned = p },
-        )
-        NoteField(text, { text = it }, label = "話すこと")
-        SheetActions(start = { MiniButton("消す", { vm.deleteMemo(memo); onDismiss() }, icon = AppIcons.Trash, tone = Tone.Warm) }) {
-            SubButton("やめる", onDismiss)
-            PrimaryButton("保存", { vm.updateMemo(memo, text, kind, pinned); onDismiss() }, enabled = text.isNotBlank())
         }
     }
 }

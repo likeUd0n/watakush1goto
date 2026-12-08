@@ -85,7 +85,7 @@ fun recordCoachSteps(firstLaunch: Boolean, hasVisitTab: Boolean): List<CoachStep
             CoachStep(
                 targetId = null,
                 title = "わたくしごと へようこそ",
-                body = "調子と睡眠を記録して、診察やカウンセリングで先生に見せる1画面にまとめます。\n\n通知はありません。書ける日だけで大丈夫です。記録はスマホの中だけに保存されます。",
+                body = "調子と睡眠を記録して、診察やカウンセリングで先生に見せる1画面にまとめます。\n\n初期状態では通知はありません。書ける日だけで大丈夫です。記録はスマホの中だけに保存されます。",
             ),
         )
     }

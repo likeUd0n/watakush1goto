@@ -1,8 +1,20 @@
 package app.shinsatsunote.ui.components
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import app.shinsatsunote.data.ReminderKind
+import app.shinsatsunote.data.hasNotificationPermission
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -168,15 +180,15 @@ fun EntryButton(
             if (icon != null) {
                 EntryIcon(
                     icon = icon,
-                    bg = if (muted) c.empty else c.accentSoft,
-                    tint = if (muted) c.muted.copy(alpha = 0.75f) else c.accent,
+                    bg = if (muted) c.accentSoft.copy(alpha = 0.85f) else c.accentSoft,
+                    tint = if (muted) c.accent.copy(alpha = 0.78f) else c.accent,
                 )
             }
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (muted) c.muted else c.ink,
+                    color = if (muted) c.ink.copy(alpha = 0.78f) else c.ink,
                 )
                 if (subtitle != null) {
                     Text(
@@ -186,7 +198,19 @@ fun EntryButton(
                     )
                 }
             }
-            Box { Icon(AppIcons.Right, contentDescription = null, modifier = Modifier.size(18.dp), tint = c.muted.copy(alpha = if (muted) 0.65f else 1f)) }
+            if (muted) {
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(c.accentSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(AppIcons.Plus, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.accent)
+                }
+            } else {
+                Box { Icon(AppIcons.Right, contentDescription = null, modifier = Modifier.size(18.dp), tint = c.muted) }
+            }
         }
     }
 }
@@ -206,4 +230,69 @@ fun EntryIcon(icon: ImageVector, bg: Color = AppTheme.colors.accentSoft, tint: C
 @Composable
 fun Chevron(modifier: Modifier = Modifier) {
     Icon(AppIcons.Right, contentDescription = null, modifier = modifier.size(16.dp), tint = AppTheme.colors.muted)
+}
+
+/**
+ * 通知の許可を確認し、Android 13 以降で未許可なら許可を求めるランチャーを返す。
+ * 呼び出し側で request(onGranted, onDenied) を呼ぶ。
+ */
+@Composable
+fun rememberNotificationPermissionRequester(): (onGranted: () -> Unit, onDenied: () -> Unit) -> Unit {
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf<Pair<() -> Unit, () -> Unit>?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val pair = pending
+        pending = null
+        if (granted && hasNotificationPermission(context)) pair?.first?.invoke() else pair?.second?.invoke()
+    }
+    return { onGranted, onDenied ->
+        when {
+            hasNotificationPermission(context) -> onGranted()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                pending = onGranted to onDenied
+                launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            else -> onDenied()
+        }
+    }
+}
+
+/** 入力画面右上の記録のお知らせベル。押すたびにオン/オフを切り替える */
+@Composable
+fun ReminderBellButton(
+    kind: ReminderKind,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onDenied: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = AppTheme.colors
+    val requestPermission = rememberNotificationPermissionRequester()
+    Box(
+        modifier = modifier.size(48.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            onClick = {
+                if (enabled) {
+                    onToggle(false)
+                } else {
+                    requestPermission({ onToggle(true) }, onDenied)
+                }
+            },
+            modifier = Modifier.size(36.dp),
+            shape = CircleShape,
+            color = if (enabled) c.accentSoft else c.surface,
+            border = BorderStroke(1.dp, if (enabled) c.accent else c.line),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = AppIcons.Bell,
+                    contentDescription = "${kind.label}のお知らせ ${if (enabled) "オン" else "オフ"}",
+                    modifier = Modifier.size(20.dp),
+                    tint = if (enabled) c.accent else c.muted,
+                )
+            }
+        }
+    }
 }

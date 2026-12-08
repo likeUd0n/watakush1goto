@@ -71,6 +71,7 @@ fun TimeWheelSheet(
     slots: List<TimeSlot>,
     initialIndex: Int = 0,
     showDuration: Boolean = false,
+    dismissLabel: String? = null,
     onDismiss: () -> Unit,
     onConfirm: (List<Int>) -> Unit,
 ) {
@@ -156,7 +157,14 @@ fun TimeWheelSheet(
                 color = c.ink,
             )
         }
-        PrimaryButton("OK", { onConfirm(values.toList()) }, Modifier.fillMaxWidth())
+        if (dismissLabel != null) {
+            SheetActions {
+                SubButton(dismissLabel, onDismiss)
+                PrimaryButton("OK", { onConfirm(values.toList()) })
+            }
+        } else {
+            PrimaryButton("OK", { onConfirm(values.toList()) }, Modifier.fillMaxWidth())
+        }
     }
 }
 

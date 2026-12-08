@@ -29,18 +29,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.shinsatsunote.data.AppData
+import app.shinsatsunote.data.AppSettings
+import app.shinsatsunote.data.ReminderKind
 import app.shinsatsunote.data.SleepRecord
 import app.shinsatsunote.data.clockMinutes
 import app.shinsatsunote.data.guessNightMinutes
 import app.shinsatsunote.data.guessNapStartMinutes
 import app.shinsatsunote.domain.hm
+import app.shinsatsunote.domain.key
 import app.shinsatsunote.domain.md
 import app.shinsatsunote.domain.mdw
 import app.shinsatsunote.domain.parseDate
+import java.time.LocalDate
 import app.shinsatsunote.ui.AppViewModel
 import app.shinsatsunote.ui.components.AppCard
 import app.shinsatsunote.ui.components.AppIconButton
 import app.shinsatsunote.ui.components.PrimaryButton
+import app.shinsatsunote.ui.components.ReminderBellButton
 import app.shinsatsunote.ui.components.SubTopRow
 import app.shinsatsunote.ui.components.TimeSlot
 import app.shinsatsunote.ui.components.TimeWheelSheet
@@ -54,7 +59,7 @@ private const val DEFAULT_NAP_END = 14 * 60 + 30
 
 /** 睡眠の画面。日付は起きた日(「前日の夜 → 当日の朝」) */
 @Composable
-fun SleepScreen(vm: AppViewModel, data: AppData, date: String, onBack: () -> Unit) {
+fun SleepScreen(vm: AppViewModel, data: AppData, settings: AppSettings, date: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val existing = data.sleeps[date]
     var bed by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -76,12 +81,15 @@ fun SleepScreen(vm: AppViewModel, data: AppData, date: String, onBack: () -> Uni
             existing.napWakeMin?.let { napW = it }
         } else {
             val now = System.currentTimeMillis()
-            val g = guessNightMinutes(context, now)
+            val isToday = date == LocalDate.now().key()
+            val g = if (isToday) guessNightMinutes(context, now) else null
             val last = vm.latestSleep()
             guessed = g != null
             bed = g?.first ?: last?.sleepMin ?: DEFAULT_BED
-            wake = g?.second ?: last?.wakeMin ?: clockMinutes(now)
-            guessNapStartMinutes(context, now)?.let { napS = it; napW = clockMinutes(now) }
+            wake = g?.second ?: clockMinutes(now)
+            if (isToday) {
+                guessNapStartMinutes(context, now)?.let { napS = it; napW = clockMinutes(now) }
+            }
         }
     }
 
@@ -89,6 +97,12 @@ fun SleepScreen(vm: AppViewModel, data: AppData, date: String, onBack: () -> Uni
     val c = AppTheme.colors
     ScreenColumn {
         SubTopRow(title = "睡眠", backLabel = "記録へ戻る", onBack = onBack) {
+            ReminderBellButton(
+                kind = ReminderKind.SLEEP,
+                enabled = settings.remindSleepOn,
+                onToggle = { vm.setRemindOn(ReminderKind.SLEEP, it, showToast = true) },
+                onDenied = { vm.toast("通知が許可されていないため、お知らせはオフのままです。端末の設定から許可できます") },
+            )
             if (existing != null) {
                 AppIconButton(AppIcons.Trash, "この日の睡眠の記録を削除", { vm.deleteSleep(date); onBack() })
             }

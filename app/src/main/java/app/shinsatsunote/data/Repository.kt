@@ -69,8 +69,7 @@ class Repository(private val db: AppDatabase) {
     suspend fun deleteCondition(record: ConditionRecord) = conditionDao.delete(record)
 
     // ---- 話すこと ----
-    suspend fun addMemo(text: String, kind: String? = null, pinned: Boolean = false): Long =
-        memoDao.insert(ConsultMemo(text = text, kind = kind, pinned = pinned))
+    suspend fun addMemo(memo: ConsultMemo): Long = memoDao.insert(memo)
     suspend fun updateMemo(memo: ConsultMemo) = memoDao.upsert(memo)
     suspend fun restoreMemo(memo: ConsultMemo) = memoDao.upsert(memo)
     suspend fun deleteMemo(memo: ConsultMemo) = memoDao.delete(memo)

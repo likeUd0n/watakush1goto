@@ -41,6 +41,9 @@ interface ConditionDao {
     @Query("SELECT * FROM condition_records WHERE id = :id")
     suspend fun get(id: Long): ConditionRecord?
 
+    @Query("SELECT COUNT(*) FROM condition_records WHERE date = :date")
+    suspend fun countOn(date: String): Int
+
     @Insert
     suspend fun insert(record: ConditionRecord): Long
 

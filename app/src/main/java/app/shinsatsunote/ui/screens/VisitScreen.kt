@@ -17,6 +17,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -86,10 +87,11 @@ import app.shinsatsunote.ui.components.SummaryRow
 import app.shinsatsunote.ui.components.periodAverage
 import app.shinsatsunote.domain.AiPrompt
 import app.shinsatsunote.domain.buildAiPrompt
+import app.shinsatsunote.domain.parseAiSummaryItems
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
-private enum class Sheet { None, Appointments, Visits, AddMemo }
+private enum class Sheet { None, Appointments, Visits }
 
 /** 診察タブ(準備 / 見せる) */
 @Composable
@@ -99,10 +101,10 @@ fun VisitScreen(
     settings: AppSettings,
     coachTargets: SnapshotStateMap<String, Rect>,
     onHelp: () -> Unit,
+    onOpenMemo: (id: Long?) -> Unit,
 ) {
     val mode by vm.visitMode.collectAsState()
     var sheet by remember { mutableStateOf(Sheet.None) }
-    var editMemo by remember { mutableStateOf<ConsultMemo?>(null) }
     var visitForm by remember { mutableStateOf<Pair<String, String>?>(null) }
     var aiPrompt by remember { mutableStateOf<AiPrompt?>(null) }
     var aiTutorial by remember { mutableStateOf(false) }
@@ -147,8 +149,8 @@ fun VisitScreen(
                 data = data,
                 settings = settings,
                 coachTargets = coachTargets,
-                onAddMemo = { sheet = Sheet.AddMemo },
-                onEditMemo = { editMemo = it },
+                onAddMemo = { onOpenMemo(null) },
+                onEditMemo = { onOpenMemo(it.id) },
                 onClearAi = vm::clearAiSummaries,
                 onOpenVisits = { sheet = Sheet.Visits },
                 onAi = {
@@ -168,14 +170,8 @@ fun VisitScreen(
             onAddVisit = { sheet = Sheet.None; visitForm = kinds[0] to LocalDate.now().key() },
             onDismiss = { sheet = Sheet.None },
         )
-        Sheet.AddMemo -> MemoAddSheet(
-            kinds = kinds,
-            onDismiss = { sheet = Sheet.None },
-            onAdd = { text, kind, pinned -> vm.addMemo(text, kind, pinned); sheet = Sheet.None },
-        )
         Sheet.None -> Unit
     }
-    editMemo?.let { m -> MemoEditSheet(vm, m, kinds) { editMemo = null } }
     visitForm?.let { (k, d) -> VisitFormSheet(vm, data, settings, k, d) { visitForm = null } }
     if (aiTutorial) {
         AiTutorialSheet(
@@ -246,11 +242,7 @@ private fun PrepPane(
                     modifier = Modifier.align(Alignment.Top).padding(top = 2.dp),
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (m.pinned) {
-                        PinBadge(m.kind, both)
-                    } else if (both && m.kind != null) {
-                        KindBadge(m.kind)
-                    }
+                    MemoBadges(m, both)
                     Text(m.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Chevron()
@@ -307,7 +299,7 @@ private fun PrepPane(
                     aiKinds.forEachIndexed { i, k ->
                         if (i > 0) HorizontalDivider(color = c.line)
                         if (both) KindBadge(k)
-                        Text(data.aiSummaries.getValue(k).text, fontSize = 15.sp)
+                        AiSummaryView(data.aiSummaries.getValue(k).text, accentColor = kindColor(k))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         MiniButton("消す", onClearAi)
@@ -473,7 +465,7 @@ private fun ShowKindContent(kind: String, both: Boolean, data: AppData) {
         if (days.size == 1) days[0].md() else "${days.first().md()}〜${days.last().md()}"
 
     // 今回話すこと(両方オンのときは分類済みのみ。必ず指定を先頭に表示。AIの整理があれば整理を主役にし、元のメモは折りたたむ)
-    val memos = (if (both) data.memos.filter { it.kind == mode } else data.memos).sortedByDescending { it.pinned }
+    val memos = (if (both) data.memos.filter { it.kind == mode } else data.memos).sortedByDescending { it.priority }
     val ai = data.aiSummaries[mode]
     AppCard {
         Row(
@@ -485,7 +477,7 @@ private fun ShowKindContent(kind: String, both: Boolean, data: AppData) {
             Text(periodText, fontSize = 12.sp, color = c.muted, maxLines = 1)
         }
         if (ai != null) {
-            Text(ai.text, fontSize = 15.sp)
+            AiSummaryView(ai.text, accentColor = kindColor(mode))
             if (memos.isNotEmpty()) {
                 HorizontalDivider(color = c.line)
                 Row(
@@ -510,7 +502,7 @@ private fun ShowKindContent(kind: String, both: Boolean, data: AppData) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Top) {
                     Text("・", fontSize = 16.sp)
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (m.pinned) PinBadge(m.kind, both)
+                        MemoBadges(m, both, forShow = true)
                         Text(m.text, fontSize = 16.sp)
                     }
                 }
@@ -621,6 +613,64 @@ private fun ShowKindContent(kind: String, both: Boolean, data: AppData) {
                 }
             }
             SheetActions { SubButton("閉じる", { memosOpen = false }) }
+        }
+    }
+}
+
+/** AIの整理結果を、番号バッジ＋見出し＋補足で読みやすく表示する */
+@Composable
+private fun AiSummaryView(text: String, accentColor: Color = AppTheme.colors.accent) {
+    val c = AppTheme.colors
+    val items = remember(text) { parseAiSummaryItems(text) }
+    if (items.isEmpty()) {
+        Text(text, fontSize = 15.sp)
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        items.forEachIndexed { idx, item ->
+            if (idx > 0) HorizontalDivider(color = c.paper)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                if (item.number != null) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(accentColor.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            item.number,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accentColor,
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (item.heading.isNotEmpty()) {
+                        Text(
+                            item.heading,
+                            fontSize = 15.sp,
+                            lineHeight = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = c.ink,
+                        )
+                    }
+                    if (item.body.isNotEmpty()) {
+                        Text(
+                            item.body,
+                            fontSize = if (item.heading.isNotEmpty()) 14.sp else 15.sp,
+                            lineHeight = 21.sp,
+                            color = if (item.heading.isNotEmpty()) c.muted else c.ink,
+                        )
+                    }
+                }
+            }
         }
     }
 }

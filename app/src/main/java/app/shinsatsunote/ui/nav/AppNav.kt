@@ -64,6 +64,11 @@ import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import app.shinsatsunote.data.AppSettings
 import app.shinsatsunote.data.Kind
+import app.shinsatsunote.data.ReminderKind
+import app.shinsatsunote.domain.key
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.time.LocalDate
 import app.shinsatsunote.ui.AppViewModel
 import app.shinsatsunote.ui.components.AppSnackbar
 import app.shinsatsunote.ui.components.CrisisSheet
@@ -77,6 +82,7 @@ import kotlinx.coroutines.launch
 import app.shinsatsunote.ui.icons.AppIcons
 import app.shinsatsunote.ui.screens.ConditionScreen
 import app.shinsatsunote.ui.screens.HistoryScreen
+import app.shinsatsunote.ui.screens.MemoScreen
 import app.shinsatsunote.ui.screens.RecordScreen
 import app.shinsatsunote.ui.screens.SettingsScreen
 import app.shinsatsunote.ui.screens.SleepScreen
@@ -91,6 +97,7 @@ object Routes {
     const val CONDITION = "condition/{date}/{id}"
     const val HISTORY = "history"
     const val SETTINGS = "settings"
+    const val MEMO = "memo/{id}"
 
     val tabs = setOf(RECORD, VISIT)
 
@@ -98,6 +105,9 @@ object Routes {
 
     /** id が null なら新しく足す */
     fun condition(date: String, id: Long?) = "condition/$date/${id ?: -1}"
+
+    /** id が null なら新しく足す */
+    fun memo(id: Long?) = "memo/${id ?: -1}"
 }
 
 /**
@@ -117,10 +127,13 @@ data class VisitTabConfig(val label: String = "診察", val visible: Boolean = t
 fun AppNav(
     vm: AppViewModel = viewModel(),
     navController: NavHostController = rememberNavController(),
+    pendingRemindTarget: StateFlow<String?> = remember { MutableStateFlow(null) },
+    onConsumeRemindTarget: () -> Unit = {},
 ) {
     val data by vm.data.collectAsState()
     val settingsOrNull by vm.settings.collectAsState()
     val crisis by vm.crisis.collectAsState()
+    val remindTarget by pendingRemindTarget.collectAsState()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     // サブ画面を開いているあいだは下のタブを隠す
@@ -152,6 +165,22 @@ fun AppNav(
         return
     }
     val visitTab = VisitTabConfig.of(settings)
+
+    // お知らせを押して開いたときは、今日の入力画面へ直接移る
+    LaunchedEffect(remindTarget) {
+        val kind = ReminderKind.fromTarget(remindTarget) ?: return@LaunchedEffect
+        val today = LocalDate.now()
+        vm.selectedDate.value = today
+        val dest = when (kind) {
+            ReminderKind.SLEEP -> Routes.sleep(today.key())
+            ReminderKind.CONDITION -> Routes.condition(today.key(), null)
+        }
+        navController.navigate(dest) {
+            popUpTo(Routes.RECORD) { inclusive = false }
+            launchSingleTop = true
+        }
+        onConsumeRemindTarget()
+    }
 
     fun openTab(target: String) {
         navController.navigate(target) {
@@ -201,6 +230,7 @@ fun AppNav(
                         },
                         onHelp = { help = true },
                         onRecordVisit = { k, d -> visitForm = k to d },
+                        onAddMemo = { navController.navigate(Routes.memo(null)) },
                     )
                 }
                 composable(Routes.VISIT) {
@@ -210,17 +240,22 @@ fun AppNav(
                         settings = settings,
                         coachTargets = coachTargets,
                         onHelp = { help = true },
+                        onOpenMemo = { navController.navigate(Routes.memo(it)) },
                     )
                 }
+                composable(Routes.MEMO, listOf(navArgument("id") { type = NavType.LongType })) { e ->
+                    val id = e.arguments?.getLong("id")?.takeIf { it >= 0 }
+                    MemoScreen(vm, appData, settings, id, onBack = navController::popBackStack)
+                }
                 composable(Routes.SLEEP, listOf(navArgument("date") { type = NavType.StringType })) { e ->
-                    SleepScreen(vm, appData, e.arguments?.getString("date").orEmpty(), onBack = navController::popBackStack)
+                    SleepScreen(vm, appData, settings, e.arguments?.getString("date").orEmpty(), onBack = navController::popBackStack)
                 }
                 composable(
                     Routes.CONDITION,
                     listOf(navArgument("date") { type = NavType.StringType }, navArgument("id") { type = NavType.LongType }),
                 ) { e ->
                     val id = e.arguments?.getLong("id")?.takeIf { it >= 0 }
-                    ConditionScreen(vm, appData, e.arguments?.getString("date").orEmpty(), id, onBack = navController::popBackStack)
+                    ConditionScreen(vm, appData, settings, e.arguments?.getString("date").orEmpty(), id, onBack = navController::popBackStack)
                 }
                 composable(Routes.HISTORY) {
                     HistoryScreen(

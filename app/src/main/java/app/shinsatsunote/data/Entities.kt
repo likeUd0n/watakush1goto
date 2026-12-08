@@ -29,7 +29,10 @@ data class ConditionRecord(
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
-/** 話すこと。talkedAt が null なら未相談、入っていれば「話したこと」。pinned は本人が相手や必須を固定指定した印 */
+/**
+ * 話すこと。talkedAt が null なら未相談、入っていれば「話したこと」。pinned は本人が相手を固定指定した印。
+ * priority は 1=高・0=普通・-1=低。aiExcluded は AI に渡す文に含めない印
+ */
 @Entity(tableName = "consult_memos")
 data class ConsultMemo(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -38,7 +41,16 @@ data class ConsultMemo(
     val createdAt: Long = System.currentTimeMillis(),
     val talkedAt: Long? = null,
     val pinned: Boolean = false,
+    val priority: Int = 0,
+    val aiExcluded: Boolean = false,
 )
+
+/** 相談メモの優先度 */
+object Priority {
+    const val HIGH = 1
+    const val NORMAL = 0
+    const val LOW = -1
+}
 
 /** 診察・カウンセリングの記録 */
 @Entity(tableName = "visits", indices = [Index("date")])

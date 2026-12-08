@@ -9,7 +9,10 @@ class BackupTest {
     private val data = BackupData(
         sleeps = listOf(SleepRecord("2026-11-13", 40, 425, 780, 870, 1L)),
         conditions = listOf(ConditionRecord(5, "2026-11-13", 560, 3, null, "朝は眠い", 2L)),
-        memos = listOf(ConsultMemo(7, "夜中に目が覚める", Kind.DOC, 3L, null), ConsultMemo(8, "涙が出た", null, 4L, 9L)),
+        memos = listOf(
+            ConsultMemo(7, "夜中に目が覚める", Kind.DOC, 3L, null, priority = Priority.HIGH),
+            ConsultMemo(8, "涙が出た", null, 4L, 9L, priority = Priority.LOW, aiExcluded = true),
+        ),
         visits = listOf(Visit(1, "2026-10-30", Kind.COUN, "緊張する", "書き出す", 5L)),
         appointments = listOf(Appointment(Kind.DOC, "2026-12-11", 630), Appointment(Kind.COUN, "2026-12-01", null)),
         aiSummaries = listOf(AiSummary(Kind.DOC, "1. 睡眠", 6L)),
@@ -26,6 +29,15 @@ class BackupTest {
         assertEquals(data.memos.map { it.copy(id = 0) }, back.memos)
         assertNull(back.conditions[0].body)
         assertEquals(9L, back.memos[1].talkedAt)
+    }
+
+    @Test
+    fun oldPinnedReadsAsHighPriority() {
+        val json = """{"format":"shinsatsu-note","version":1,"consult_memos":[""" +
+            """{"text":"a","createdAt":1,"pinned":true},{"text":"b","createdAt":2}]}"""
+        val memos = parseBackup(json).memos
+        assertEquals(listOf(Priority.HIGH, Priority.NORMAL), memos.map { it.priority })
+        assertEquals(listOf(false, false), memos.map { it.aiExcluded })
     }
 
     @Test

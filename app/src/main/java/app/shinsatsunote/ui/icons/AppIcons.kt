@@ -49,6 +49,7 @@ object AppIcons {
     val ListIcon by lazy { icon("list", "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01") }
     val Chart by lazy { icon("chart", "M4 19h16", "M5 14l4-4 4 3 6-7") }
     val Close by lazy { icon("close", "M6 6l12 12M18 6L6 18", width = 2f) }
+    val Bell by lazy { icon("bell", "M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9", "M10.3 21a1.94 1.94 0 0 0 3.4 0") }
 
     private fun circle(cx: Float, cy: Float, r: Float): String =
         "M${cx - r} ${cy}a$r $r 0 1 0 ${2 * r} 0a$r $r 0 1 0 ${-2 * r} 0z"

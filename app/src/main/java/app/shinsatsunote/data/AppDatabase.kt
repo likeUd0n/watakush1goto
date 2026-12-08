@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         Appointment::class,
         AiSummary::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -36,9 +36,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // 優先度と「AIに渡さない」を足す。以前の「優先」(pinned)は優先度「高」として引き継ぐ
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE consult_memos ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE consult_memos ADD COLUMN aiExcluded INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE consult_memos SET priority = 1 WHERE pinned = 1")
+            }
+        }
+
         fun get(context: Context): AppDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "shinsatsu.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
                 .also { instance = it }
         }

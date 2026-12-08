@@ -4,6 +4,7 @@ import app.shinsatsunote.data.AppData
 import app.shinsatsunote.data.ConditionRecord
 import app.shinsatsunote.data.ConsultMemo
 import app.shinsatsunote.data.Kind
+import app.shinsatsunote.data.Priority
 import app.shinsatsunote.data.SleepRecord
 import app.shinsatsunote.data.Visit
 import org.junit.Assert.assertEquals
@@ -111,7 +112,72 @@ class AiPromptTest {
         assertTrue(both.text.contains("[#11] 【必ずカウンセリング】 11/11 家族との会話"))
         assertTrue(both.text.contains("[#12] 11/12 普通のメモ"))
 
+        // 片方だけのときは相手の指定は付けない
         val single = buildAiPrompt(d, listOf(Kind.DOC), today, utc)
-        assertTrue(single.text.contains("【必ず相談したい】 11/10 薬の副作用がつらい"))
+        assertTrue(single.text.contains("\n11/10 薬の副作用がつらい"))
+    }
+
+    @Test
+    fun priorityTagsAndOrder() {
+        val d = AppData(
+            memos = listOf(
+                ConsultMemo(1, "低いメモ", createdAt = millis(LocalDate.of(2026, 11, 12)), priority = Priority.LOW),
+                ConsultMemo(2, "普通のメモ", createdAt = millis(LocalDate.of(2026, 11, 11))),
+                ConsultMemo(3, "高いメモ", createdAt = millis(LocalDate.of(2026, 11, 10)), priority = Priority.HIGH),
+            ),
+        )
+        val p = buildAiPrompt(d, listOf(Kind.DOC), today, utc).text
+        assertTrue(p.contains("【優先】 11/10 高いメモ"))
+        assertTrue(p.contains("【時間があれば】 11/12 低いメモ"))
+        assertTrue(p.indexOf("高いメモ") < p.indexOf("普通のメモ"))
+        assertTrue(p.indexOf("普通のメモ") < p.indexOf("低いメモ"))
+
+        val both = buildAiPrompt(
+            AppData(memos = listOf(ConsultMemo(5, "薬", kind = Kind.DOC, pinned = true, priority = Priority.HIGH, createdAt = millis(LocalDate.of(2026, 11, 10))))),
+            listOf(Kind.DOC, Kind.COUN), today, utc,
+        ).text
+        assertTrue(both.contains("[#5] 【必ず診察】 【優先】 11/10 薬"))
+    }
+
+    @Test
+    fun aiExcludedMemoIsNotSent() {
+        val d = AppData(
+            memos = listOf(
+                ConsultMemo(1, "渡さないメモ", createdAt = millis(LocalDate.of(2026, 11, 12)), aiExcluded = true),
+                ConsultMemo(2, "渡すメモ", createdAt = millis(LocalDate.of(2026, 11, 11))),
+            ),
+        )
+        val p = buildAiPrompt(d, listOf(Kind.DOC), today, utc)
+        assertFalse(p.text.contains("渡さないメモ"))
+        assertTrue(p.text.contains("渡すメモ"))
+        assertEquals(0, p.excluded)
+    }
+
+    @Test
+    fun parseSummaryItemsStripsMemoRefsAndSplitsStructuredLines() {
+        val plain = """
+            1. 夜1時すぎまで眠れない日が週2〜3回あり（#1, #5）。
+            2. 朝にだるさが残る日がある(#2)。
+            3. やりすぎて翌日ガクッと落ちる（#6）。
+        """.trimIndent()
+        val items = parseAiSummaryItems(plain)
+        assertEquals(3, items.size)
+        assertEquals("1", items[0].number)
+        assertEquals("", items[0].heading)
+        assertEquals("夜1時すぎまで眠れない日が週2〜3回あり。", items[0].body)
+        assertFalse(items[1].body.contains("#2"))
+        assertFalse(items[2].body.contains("#6"))
+
+        val structured = """
+            1. **夜1時すぎまで眠れない**
+            週2〜3回あり、薬の時間を相談したい（#1）。
+            2. **朝のだるさ**：8時間寝ても残る日がある
+        """.trimIndent()
+        val sItems = parseAiSummaryItems(structured)
+        assertEquals(2, sItems.size)
+        assertEquals("夜1時すぎまで眠れない", sItems[0].heading)
+        assertEquals("週2〜3回あり、薬の時間を相談したい。", sItems[0].body)
+        assertEquals("朝のだるさ", sItems[1].heading)
+        assertEquals("8時間寝ても残る日がある", sItems[1].body)
     }
 }
