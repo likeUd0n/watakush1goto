@@ -13,14 +13,30 @@ import androidx.compose.ui.unit.dp
  * 色は Icon の tint で付けるので、ここでは黒で描く。円と四角はパスに直してある。
  */
 object AppIcons {
-    val Rec by lazy { icon("rec", "M5 4h14v16H5z", "M9 9h6M9 13h6M9 17h3") }
+    /** 下部タブ「記録」: ペン */
+    val Rec by lazy { icon("rec", "M12 20h9", "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z") }
+    /** 下部タブ「診察」: 対話の吹き出し */
     val Visit by lazy {
         icon(
             "visit",
+            "M4 6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-5 4z",
+            "M18 9h1a2 2 0 0 1 2 2v8l-3-2h-5",
+        )
+    }
+    /** 振り返り・過去の記録: ノート */
+    val Doc by lazy { icon("doc", "M5 4h14v16H5z", "M9 9h6M9 13h6M9 17h3") }
+    /** 前回のアドバイス・予定日バナー: ハート心電図 */
+    val Heart by lazy {
+        icon(
+            "heart",
             "M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z",
             "M8.5 12h2l1-2 1.5 4 1-2h1.5",
         )
     }
+    /** 二度寝・昼寝: 大小の Zz */
+    val Nap by lazy { icon("nap", "M4 12h7l-7 8h7", "M14 5h6l-6 6h6", width = 2f) }
+    /** 整理をやり直す: 元に戻す矢印 */
+    val Undo by lazy { icon("undo", "M3 7v6h6", "M21 17a9 9 0 0 0-15-6.7L3 13") }
     val Moon by lazy { icon("moon", "M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z") }
     val Smile by lazy { icon("smile", circle(12f, 12f, 9f), "M9 10h.01M15 10h.01M8.5 14.5a4.5 4.5 0 0 0 7 0") }
     val Talk by lazy { icon("talk", "M5 5h14v10H10l-4 4v-4H5z", "M9 9h6M9 12h4") }
@@ -38,8 +54,8 @@ object AppIcons {
         icon(
             "help",
             circle(12f, 12f, 9f),
-            "M9.5 9.5a2.5 2.5 0 0 1 5 .5c0 1.5-2.5 2-2.5 3.5",
-            filled = listOf(circle(12f, 17f, 0.6f)),
+            "M9.6 9.5a2.4 2.4 0 0 1 4.8.6c0 1.4-2.4 1.9-2.4 3.2",
+            filled = listOf(circle(12f, 16.8f, 0.9f)),
         )
     }
     val Cal by lazy { icon("cal", "M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z", "M8 3v4M16 3v4M4 10h16") }

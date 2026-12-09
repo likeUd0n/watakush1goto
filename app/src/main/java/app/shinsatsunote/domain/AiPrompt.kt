@@ -13,44 +13,49 @@ import java.time.ZoneId
 /** 渡す文と、危機を示す語があって外した件数 */
 data class AiPrompt(val text: String, val excluded: Int)
 
-private const val FOOTER_GUIDE =
-    "前置きや挨拶・励ましなどの余計な文章は書かず、要約だけを出力してください。" +
-        "最後に1行あけて、次の1行だけをそのまま添えてください：\n" +
-        "※この返答をコピーして、アプリの「答えを貼る」に貼り付けてください。"
+private const val FOOTER_LINE_TEXT =
+    "※この返答をコピーして、アプリの「答えを貼る」に貼り付けてください。"
 
-private const val PRIORITY_GUIDE =
-    "【優先】が付いているメモは必ず要約に含め、【時間があれば】が付いているメモは、ほかに大事なことがなければ含めてください。"
-
-private const val FORMAT_GUIDE =
-    "各項目は「1行目: **要点の見出し（15〜20字）**」「2行目: 補足（短い1文）」の2行で簡潔に書き、長文にしないでください。" +
-        "ココロやカラダの数値（例: 2.0、4.0）や細かい日付の羅列、「未入力・記録なし」の注釈は書かず、「元気」「落ち着いている」「しんどい」「だるい」など一般的な言葉で傾向だけを伝えてください。" +
-        "本文中にメモの #番号（例: (#1)）は書かないでください。"
-
-private const val ASK_BOTH =
-    "次の精神科・心療内科の診察（5〜10分）とカウンセリングに向けて、下のメモと記録を整理してください。" +
-        "まず各メモを【診察】か【カウンセリング】に振り分け、それぞれ大事な順に3つまで要約してください。" +
-        "【必ず診察】【必ずカウンセリング】が付いているメモは、指定された相手から動かしてはいけません。" +
-        PRIORITY_GUIDE +
-        FORMAT_GUIDE +
-        "診察は睡眠・調子の変化・薬のこと、カウンセリングは出来事と気持ちを中心にしてください。診断や断定はしないでください。\n" +
-        "$FOOTER_GUIDE\n\n" +
-        "出力形式：\n【診察】\nメモ: #番号, #番号\n1. **要点の見出し**\n補足1文\n\n【カウンセリング】\nメモ: #番号\n1. **要点の見出し**\n補足1文"
-
-private const val ASK_DOC =
-    "次の精神科・心療内科の診察（5〜10分）で、医師に伝えたいことを、大事な順に3つまで挙げてください。" +
-        PRIORITY_GUIDE +
-        FORMAT_GUIDE +
-        "睡眠と調子の変化、薬について気になることを優先してください。診断や断定はしないでください。\n" +
-        "$FOOTER_GUIDE\n\n" +
-        "出力形式：\n1. **要点の見出し**\n補足1文"
-
-private const val ASK_COUN =
-    "次のカウンセリングで話したいことを、大事な順に3つまで挙げてください。" +
-        PRIORITY_GUIDE +
-        FORMAT_GUIDE +
-        "出来事と、そのときの気持ちを中心にしてください。診断や断定はしないでください。\n" +
-        "$FOOTER_GUIDE\n\n" +
-        "出力形式：\n1. **要点の見出し**\n補足1文"
+private fun buildPromptAsk(
+    kinds: List<String>,
+    hasPinned: Boolean,
+    hasPriority: Boolean,
+): String {
+    val both = kinds.size >= 2
+    val intro = when {
+        both -> "次の精神科・心療内科の診察（5〜10分）とカウンセリングに向けて、下のメモと記録を整理してください。"
+        kinds[0] == Kind.DOC -> "次の精神科・心療内科の診察（5〜10分）で、医師に伝えたいことを大事な順に3つまで整理してください。"
+        else -> "次のカウンセリングで話したいことを、大事な順に3つまで整理してください。"
+    }
+    val rules = buildList {
+        when {
+            both -> add("メモを【診察】（睡眠・調子・薬）と【カウンセリング】（出来事・気持ち）に振り分け、それぞれ大事な順に3つまで要約する")
+            kinds[0] == Kind.DOC -> add("睡眠・調子の変化・薬のことを優先する")
+            else -> add("出来事とそのときの気持ちを中心にする")
+        }
+        if (hasPinned) add("【必ず診察】【必ずカウンセリング】のメモは指定の相手から動かさない")
+        if (hasPriority) add("【優先】は必ず含め、【時間があれば】は余裕があれば含める")
+        add("各項目は「1行目: 短い見出し（15〜20字）」「2行目: 補足1文」の2行にする")
+        if (both) {
+            add("細かい日付の羅列・未入力の注釈・本文中の #番号・診断や断定は書かず、全体の傾向を簡潔にまとめる")
+        } else {
+            add("細かい日付の羅列・未入力の注釈・診断や断定は書かず、全体の傾向を簡潔にまとめる")
+        }
+        add("前置きや挨拶は書かず、最後に1行あけて下の案内行だけを添える")
+    }
+    val format = if (both) {
+        "【診察】\nメモ: #番号, #番号\n1. 短い見出し\n補足1文\n\n【カウンセリング】\nメモ: #番号\n1. 短い見出し\n補足1文\n\n$FOOTER_LINE_TEXT"
+    } else {
+        "1. 短い見出し\n補足1文\n\n$FOOTER_LINE_TEXT"
+    }
+    return buildString {
+        append(intro)
+        append("\n\nルール：\n")
+        rules.forEach { append("- ").append(it).append('\n') }
+        append("\n出力形式：\n")
+        append(format)
+    }
+}
 
 /**
  * 渡す文を作る。指示文＋前回のアドバイス＋未相談のメモ＋前回からの記録。
@@ -68,14 +73,17 @@ fun buildAiPrompt(
     var excluded = 0
 
     // 「AIに渡さない」メモは外す。優先度の高い順に並べる
-    val memoLines = data.memos.filter { !it.aiExcluded }.sortedByDescending { it.priority }.filter {
+    val activeMemos = data.memos.filter { !it.aiExcluded }.sortedByDescending { it.priority }.filter {
         if (looksLikeCrisis(it.text)) {
             excluded++
             false
         } else {
             true
         }
-    }.joinToString("\n") { m ->
+    }
+    val hasPinned = both && activeMemos.any { it.pinned && it.kind != null }
+    val hasPriority = activeMemos.any { it.priority != Priority.NORMAL }
+    val memoLines = activeMemos.joinToString("\n") { m ->
         val d = Instant.ofEpochMilli(m.createdAt).atZone(zone).toLocalDate().md()
         val route = if (both && m.pinned && m.kind != null) "【必ず${Kind.label(m.kind)}】 " else ""
         val pin = route + when (m.priority) {
@@ -111,11 +119,7 @@ fun buildAiPrompt(
         data.lastVisit(k)?.let { v -> "― 前回の${Kind.label(k)}（${parseDate(v.date).mdw()}）でのアドバイス ―\n${v.feedback}" }
     }.joinToString("\n\n")
 
-    val ask = when {
-        both -> ASK_BOTH
-        kinds[0] == Kind.DOC -> ASK_DOC
-        else -> ASK_COUN
-    }
+    val ask = buildPromptAsk(kinds, hasPinned = hasPinned, hasPriority = hasPriority)
     val text = buildString {
         append(ask)
         if (prevs.isNotEmpty()) append("\n\n").append(prevs)
@@ -144,13 +148,16 @@ private fun stripFooter(text: String): String {
     return lines.joinToString("\n").trim()
 }
 
+private val MD_ESCAPE = Regex("""\\([.\-()\[\]*#:_!~+])""")
+private fun unescapeMarkdown(s: String): String = MD_ESCAPE.replace(s, "$1")
+
 /**
  * 答えから【診察】【カウンセリング】の要約と、「メモ: #番号」の振り分けを取り出す。
  * 末尾に付けた貼り付け案内行は自動で取り除く。
  * 見出しがなければ全体を1つの要約として、両方使うときは診察へ、片方ならその相手へ入れる
  */
 fun parseAiAnswer(raw: String, kinds: List<String>): ParsedAi {
-    val text = stripFooter(raw.replace("\r\n", "\n").trim())
+    val text = stripFooter(unescapeMarkdown(raw.replace("\r\n", "\n")).trim())
     val hits = SECTION.findAll(text).toList()
     if (hits.isEmpty()) {
         val target = if (kinds.size >= 2) Kind.DOC else kinds.first()
@@ -178,51 +185,66 @@ fun parseAiAnswer(raw: String, kinds: List<String>): ParsedAi {
 /** 画面表示用に構造化したAI整理の1項目 */
 data class AiSummaryItem(val number: String?, val heading: String, val body: String)
 
-private val ITEM_HEAD = Regex("""^[ \t]*(?:(\d+)[.．)）]|([・\-*•]))[ \t]+(.*)$""")
+private val ITEM_HEAD = Regex("""^[ \t]*(?:#+[ \t]+)?(\*\*)?(?:([0-9０-９]+)[.．)）]|([・\-*•]))(?:\*\*)?[ \t　]+(.*)$""")
 private val INLINE_MEMO_REF = Regex("""[ \t]*[（(\[]\s*(?:メモ\s*[:：]\s*)?#\d+(?:\s*[,、・\s]+#\d+)*\s*[）)\]]""")
 private val BOLD_LEAD = Regex("""^\*\*(.+?)\*\*(?:[：:\s　]+(.*))?$""")
 private val COLON_LEAD = Regex("""^([^。、\n]{2,28})[：:][ \t　]*(.+)$""")
 
+private fun toAsciiDigits(s: String): String =
+    s.map { if (it in '０'..'９') '0' + (it - '０') else it }.joinToString("")
+
 private fun cleanSummaryText(s: String): String =
-    INLINE_MEMO_REF.replace(s, "")
+    INLINE_MEMO_REF.replace(unescapeMarkdown(s), "")
         .replace("**", "")
         .replace(Regex("""[ \t]{2,}"""), " ")
         .replace(" 。", "。")
         .trim()
 
+private data class RawSummaryItem(val number: String?, val isListItem: Boolean, val lines: MutableList<String>)
+
 /**
  * 保存済みのAI整理テキストを、見やすい項目リスト（番号・見出し・補足）に分解する。
- * 本文中の (#1, #5) などのメモ番号参照や Markdown の ** 記号は表示用に取り除く。
+ * 本文中の (#1, #5) などのメモ番号参照や Markdown 記号・エスケープ（`1\.` 等）は表示用に取り除く。
  */
 fun parseAiSummaryItems(text: String): List<AiSummaryItem> {
-    val lines = text.replace("\r\n", "\n").lines()
-    val rawItems = mutableListOf<Pair<String?, MutableList<String>>>()
+    val lines = unescapeMarkdown(text.replace("\r\n", "\n")).lines()
+    val rawItems = mutableListOf<RawSummaryItem>()
     for (rawLine in lines) {
         val line = rawLine.trim()
         if (line.isEmpty()) continue
         val m = ITEM_HEAD.matchEntire(line)
         if (m != null) {
-            val num = m.groupValues[1].takeIf { it.isNotEmpty() }
-            rawItems += num to mutableListOf(m.groupValues[3].trim())
+            val leadBold = m.groupValues[1]
+            val num = m.groupValues[2].takeIf { it.isNotEmpty() }?.let(::toAsciiDigits)
+            val restOfLine = m.groupValues[4].trim()
+            val normalizedFirst = if (leadBold.isNotEmpty() && !restOfLine.startsWith("**") && restOfLine.contains("**")) {
+                "**$restOfLine"
+            } else {
+                restOfLine
+            }
+            rawItems += RawSummaryItem(num, isListItem = true, mutableListOf(normalizedFirst))
         } else if (rawItems.isNotEmpty()) {
-            rawItems.last().second += line
+            rawItems.last().lines += line
         } else {
-            rawItems += null to mutableListOf(line)
+            rawItems += RawSummaryItem(null, isListItem = false, mutableListOf(line))
         }
     }
-    return rawItems.mapNotNull { (num, itemLines) ->
-        val first = itemLines.first()
-        val rest = itemLines.drop(1).joinToString("\n") { cleanSummaryText(it) }.trim()
+    return rawItems.mapNotNull { item ->
+        val first = item.lines.first()
+        val rest = item.lines.drop(1).joinToString("\n") { cleanSummaryText(it) }.trim()
         val bold = BOLD_LEAD.matchEntire(first)
         val (heading, body) = when {
             bold != null -> {
-                val h = cleanSummaryText(bold.groupValues[1])
+                val h = cleanSummaryText(bold.groupValues[1]).trimEnd(':', '：')
                 val tail = cleanSummaryText(bold.groupValues[2])
                 val b = listOf(tail, rest).filter { it.isNotEmpty() }.joinToString("\n")
                 h to b
             }
-            rest.isNotEmpty() -> {
+            item.isListItem && rest.isNotEmpty() -> {
                 cleanSummaryText(first) to rest
+            }
+            !item.isListItem -> {
+                "" to item.lines.joinToString("\n") { cleanSummaryText(it) }.trim()
             }
             else -> {
                 val cleaned = cleanSummaryText(first)
@@ -231,7 +253,7 @@ fun parseAiSummaryItems(text: String): List<AiSummaryItem> {
                 else "" to cleaned
             }
         }
-        if (heading.isEmpty() && body.isEmpty()) null else AiSummaryItem(num, heading, body)
+        if (heading.isEmpty() && body.isEmpty()) null else AiSummaryItem(item.number, heading, body)
     }
 }
 

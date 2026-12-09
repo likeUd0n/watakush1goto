@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -123,7 +125,20 @@ fun RecordScreen(
         val sr = data.sleeps[k]
         EntryButton(
             title = sr?.let { durJ(it.nightMin) } ?: "睡眠",
-            subtitle = if (sr != null && sr.napMin > 0) "二度寝 ${durJ(sr.napMin)}" else null,
+            subtitleContent = if (sr != null && sr.napMin > 0) {
+                {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(top = 2.dp),
+                    ) {
+                        Icon(AppIcons.Nap, contentDescription = null, modifier = Modifier.size(15.dp), tint = c.nap)
+                        Text(durJ(sr.napMin), style = MaterialTheme.typography.bodySmall, color = c.muted)
+                    }
+                }
+            } else {
+                null
+            },
             icon = AppIcons.Moon,
             muted = sr == null,
             onClick = { onOpenSleep(k) },
@@ -157,22 +172,16 @@ fun RecordScreen(
             )
         }
 
-        // 振り返り(旧: これまで)
-        EntryButton(
-            title = "振り返り",
-            onClick = onOpenHistory,
-            icon = AppIcons.Rec,
-            modifier = Modifier.coachTarget(CoachId.HISTORY, coachTargets),
-        )
-
-        // 診察・カウンセリング(両方オフなら出さない)
+        // 診察・カウンセリング両方オフのときだけ記録画面に「振り返り」を残す。通常は「話すこと」をフラット配置
         val kinds = settings.kinds
-        if (kinds.isNotEmpty()) {
-            Text(
-                if (kinds.size == 1) Kind.label(kinds[0]) else "診察・カウンセリング",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(top = 6.dp, start = 4.dp).semantics { heading() },
+        if (kinds.isEmpty()) {
+            EntryButton(
+                title = "振り返り",
+                onClick = onOpenHistory,
+                icon = AppIcons.Doc,
+                modifier = Modifier.coachTarget(CoachId.HISTORY, coachTargets),
             )
+        } else {
             Surface(
                 modifier = Modifier.fillMaxWidth().coachTarget(CoachId.TALK, coachTargets),
                 shape = MaterialTheme.shapes.medium,
@@ -214,7 +223,7 @@ private fun DueBanner(title: String, sub: String, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            EntryIcon(AppIcons.Visit, bg = c.surface, tint = c.warm, box = 34.dp)
+            EntryIcon(AppIcons.Heart, bg = c.surface, tint = c.warm, box = 34.dp)
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, fontSize = 15.sp)
                 Text(sub, fontSize = 13.sp, color = c.ink.copy(alpha = 0.85f))

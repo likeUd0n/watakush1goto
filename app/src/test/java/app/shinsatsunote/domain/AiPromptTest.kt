@@ -47,7 +47,11 @@ class AiPromptTest {
         assertTrue(p.text.contains("― 記録（10/15〜11/13） ―"))
         assertTrue(p.text.contains("11/12 ココロふつう カラダふつう 睡眠 6時間30分 朝がだるい"))
         assertFalse(p.text.contains("ココロ3.0"))
-        assertTrue(p.text.contains("一般的な言葉で傾向だけを伝えてください"))
+        assertTrue(p.text.contains("ルール："))
+        assertTrue(p.text.contains("全体の傾向を簡潔にまとめる"))
+        // 固定・優先度タグ付きメモがないときは対応ルールを省く
+        assertFalse(p.text.contains("【必ず診察】"))
+        assertFalse(p.text.contains("【優先】"))
     }
 
     @Test
@@ -110,6 +114,7 @@ class AiPromptTest {
             ),
         )
         val both = buildAiPrompt(d, listOf(Kind.DOC, Kind.COUN), today, utc)
+        assertTrue(both.text.contains("【必ず診察】【必ずカウンセリング】のメモは指定の相手から動かさない"))
         assertTrue(both.text.contains("[#10] 【必ず診察】 11/10 薬の副作用がつらい"))
         assertTrue(both.text.contains("[#11] 【必ずカウンセリング】 11/11 家族との会話"))
         assertTrue(both.text.contains("[#12] 11/12 普通のメモ"))
@@ -129,6 +134,7 @@ class AiPromptTest {
             ),
         )
         val p = buildAiPrompt(d, listOf(Kind.DOC), today, utc).text
+        assertTrue(p.contains("【優先】は必ず含め、【時間があれば】は余裕があれば含める"))
         assertTrue(p.contains("【優先】 11/10 高いメモ"))
         assertTrue(p.contains("【時間があれば】 11/12 低いメモ"))
         assertTrue(p.indexOf("高いメモ") < p.indexOf("普通のメモ"))
@@ -181,6 +187,57 @@ class AiPromptTest {
         assertEquals("週2〜3回あり、薬の時間を相談したい。", sItems[0].body)
         assertEquals("朝のだるさ", sItems[1].heading)
         assertEquals("8時間寝ても残る日がある", sItems[1].body)
+    }
+
+    @Test
+    fun parseSummaryItemsHandlesMarkdownEscapesAndBoldNumbers() {
+        val escaped = """
+            1\. **寝つきの悪さと服薬時間の相談** 夜1時過ぎまで眠れない日が週2〜3回あり、寝る前の薬を飲む時間を調整すべきか相談したい。
+            2\. **睡眠時間と朝のだるさ** 睡眠時間は比較的確保できているが、朝にだるさが残る日や、寝不足でぼんやりする日がある。
+            3\. **調子の波と活動量の関係** 調子が良い日に活動しすぎると、翌日に大きく調子を崩す傾向があるかもしれない。
+        """.trimIndent()
+        val items = parseAiSummaryItems(escaped)
+        assertEquals(3, items.size)
+        assertEquals("1", items[0].number)
+        assertEquals("寝つきの悪さと服薬時間の相談", items[0].heading)
+        assertEquals("夜1時過ぎまで眠れない日が週2〜3回あり、寝る前の薬を飲む時間を調整すべきか相談したい。", items[0].body)
+        assertEquals("2", items[1].number)
+        assertEquals("睡眠時間と朝のだるさ", items[1].heading)
+        assertEquals("睡眠時間は比較的確保できているが、朝にだるさが残る日や、寝不足でぼんやりする日がある。", items[1].body)
+        assertEquals("3", items[2].number)
+        assertEquals("調子の波と活動量の関係", items[2].heading)
+
+        val variants = """
+            **1. 薬のタイミング：** 寝る前の時間を相談したい
+            **2.** **朝のだるさ**
+            8時間寝てもだるい日がある
+            ### ３．気分の波
+            良い日の翌日に落ちやすい
+        """.trimIndent()
+        val vItems = parseAiSummaryItems(variants)
+        assertEquals(3, vItems.size)
+        assertEquals("1", vItems[0].number)
+        assertEquals("薬のタイミング", vItems[0].heading)
+        assertEquals("寝る前の時間を相談したい", vItems[0].body)
+        assertEquals("2", vItems[1].number)
+        assertEquals("朝のだるさ", vItems[1].heading)
+        assertEquals("8時間寝てもだるい日がある", vItems[1].body)
+        assertEquals("3", vItems[2].number)
+        assertEquals("気分の波", vItems[2].heading)
+        assertEquals("良い日の翌日に落ちやすい", vItems[2].body)
+
+        // 番号・箇条書きがない複数行自由文は1行目だけを太字見出しにしない
+        val freeText = parseAiSummaryItems("1行目の本文です。\n2行目の本文です。")
+        assertEquals(1, freeText.size)
+        assertEquals(null, freeText[0].number)
+        assertEquals("", freeText[0].heading)
+        assertEquals("1行目の本文です。\n2行目の本文です。", freeText[0].body)
+
+        // parseAiAnswer でもエスケープを解除してセクション・メモ番号を取り出せる
+        val escapedAnswer = "【診察】\nメモ: \\#3, \\#5\n1\\. **寝つきの悪さ**\n夜1時過ぎまで眠れない"
+        val parsed = parseAiAnswer(escapedAnswer, listOf(Kind.DOC, Kind.COUN))
+        assertEquals(mapOf(3L to Kind.DOC, 5L to Kind.DOC), parsed.tags)
+        assertEquals("1. **寝つきの悪さ**\n夜1時過ぎまで眠れない", parsed.summaries[Kind.DOC])
     }
 
     @Test

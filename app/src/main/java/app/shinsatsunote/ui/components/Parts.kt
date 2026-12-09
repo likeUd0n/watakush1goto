@@ -133,22 +133,34 @@ fun MiniButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     tone: Tone = Tone.Muted,
+    enabled: Boolean = true,
 ) {
     val c = AppTheme.colors
-    val fg = when (tone) {
-        Tone.Muted -> c.muted
-        Tone.Accent -> c.accent
-        Tone.Warm -> c.warm
+    val fg = if (!enabled) {
+        c.muted.copy(alpha = 0.85f)
+    } else {
+        when (tone) {
+            Tone.Muted -> c.muted
+            Tone.Accent -> c.accent
+            Tone.Warm -> c.warm
+        }
     }
+    val bg = when {
+        !enabled -> c.seg
+        tone == Tone.Accent -> c.accentSoft
+        else -> c.surface
+    }
+    val border = if (!enabled || tone == Tone.Accent) null else BorderStroke(1.dp, c.line)
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 44.dp),
-        shape = RoundedCornerShape(999.dp),
-        color = c.surface,
-        border = BorderStroke(1.dp, c.line),
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 40.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = bg,
+        border = border,
     ) {
         Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {

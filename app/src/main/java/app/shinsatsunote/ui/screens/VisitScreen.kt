@@ -7,7 +7,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -39,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -62,6 +66,7 @@ import app.shinsatsunote.ui.components.CardTitle
 import app.shinsatsunote.ui.components.Chevron
 import app.shinsatsunote.ui.components.CountText
 import app.shinsatsunote.ui.components.EmptyText
+import app.shinsatsunote.ui.components.EntryButton
 import app.shinsatsunote.ui.components.KindBadge
 import app.shinsatsunote.ui.components.MiniButton
 import app.shinsatsunote.ui.components.Segmented
@@ -93,8 +98,6 @@ import app.shinsatsunote.domain.parseAiSummaryItems
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
-private enum class Sheet { None, Appointments, Visits }
-
 /** 診察タブ(準備 / 見せる) */
 @Composable
 fun VisitScreen(
@@ -104,15 +107,15 @@ fun VisitScreen(
     coachTargets: SnapshotStateMap<String, Rect>,
     onHelp: () -> Unit,
     onOpenMemo: (id: Long?) -> Unit,
+    onOpenHistory: () -> Unit,
 ) {
     val mode by vm.visitMode.collectAsState()
-    var sheet by remember { mutableStateOf(Sheet.None) }
-    var visitForm by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var editingVisit by remember { mutableStateOf<Visit?>(null) }
-    var summarizingVisit by remember { mutableStateOf<Visit?>(null) }
+    val aiWaiting by vm.aiWaiting.collectAsState()
+    var appointmentsOpen by remember { mutableStateOf(false) }
     var aiPrompt by remember { mutableStateOf<AiPrompt?>(null) }
     var pendingAiAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var paste by remember { mutableStateOf(false) }
+    var origMemosOpen by remember { mutableStateOf(false) }
     var lastPrompt by rememberSaveable { mutableStateOf<String?>(null) }
     val kinds = settings.kinds
     if (kinds.isEmpty()) return
@@ -146,7 +149,7 @@ fun VisitScreen(
             HeaderIconTile(
                 icon = AppIcons.Cal,
                 label = "次の予定",
-                onClick = { sheet = Sheet.Appointments },
+                onClick = { appointmentsOpen = true },
                 modifier = Modifier.coachTarget(CoachId.VISIT_CAL, coachTargets),
             )
             HeaderIconTile(
@@ -160,13 +163,13 @@ fun VisitScreen(
             PrepPane(
                 data = data,
                 settings = settings,
+                aiWaiting = aiWaiting,
                 coachTargets = coachTargets,
                 onAddMemo = { onOpenMemo(null) },
                 onEditMemo = { onOpenMemo(it.id) },
+                onOpenOrigMemos = { origMemosOpen = true },
                 onClearAi = vm::clearAiSummaries,
-                onOpenVisits = { sheet = Sheet.Visits },
-                onEditVisit = { editingVisit = it },
-                onSummarizeVisit = { v -> requireAiAppThen { summarizingVisit = v } },
+                onOpenHistory = onOpenHistory,
                 onAi = { requireAiAppThen(::openAiShare) },
                 onPaste = { paste = true },
             )
@@ -175,30 +178,28 @@ fun VisitScreen(
         }
     }
 
-    when (sheet) {
-        Sheet.Appointments -> AppointmentsSheet(vm, data, settings) { sheet = Sheet.None }
-        Sheet.Visits -> VisitsSheet(
-            vm, data, settings,
-            onAddVisit = { sheet = Sheet.None; visitForm = kinds[0] to LocalDate.now().key() },
-            onEditVisit = { sheet = Sheet.None; editingVisit = it },
-            onDismiss = { sheet = Sheet.None },
-        )
-        Sheet.None -> Unit
+    if (appointmentsOpen) {
+        AppointmentsSheet(vm, data, settings) { appointmentsOpen = false }
     }
-    visitForm?.let { (k, d) -> VisitFormSheet(vm, data, settings, k, d) { visitForm = null } }
-    editingVisit?.let { v ->
-        VisitEditSheet(
-            vm = vm,
-            visit = v,
-            onAiSummarize = { current ->
-                editingVisit = null
-                requireAiAppThen { summarizingVisit = current }
-            },
-            onDismiss = { editingVisit = null },
-        )
-    }
-    summarizingVisit?.let { v ->
-        AdviceSummarySheet(vm = vm, visit = v, aiApp = settings.aiApp) { summarizingVisit = null }
+    if (origMemosOpen) {
+        val both = kinds.size >= 2
+        AppSheet("元のメモ（${data.memos.size}件）", { origMemosOpen = false }) {
+            if (data.memos.isEmpty()) {
+                EmptyText("なし")
+            } else {
+                data.memos.forEach { m ->
+                    MemoListRow(
+                        memo = m,
+                        both = both,
+                        onClick = {
+                            origMemosOpen = false
+                            onOpenMemo(m.id)
+                        },
+                    )
+                }
+            }
+            SheetActions { SubButton("閉じる", { origMemosOpen = false }) }
+        }
     }
     pendingAiAction?.let { next ->
         AiAppPickerSheet(
@@ -218,6 +219,7 @@ fun VisitScreen(
             prompt = p,
             kinds = kinds,
             aiApp = settings.aiApp,
+            onSent = { vm.aiWaiting.value = true },
             onDismiss = { aiPrompt = null },
         )
     }
@@ -228,13 +230,13 @@ fun VisitScreen(
 private fun PrepPane(
     data: AppData,
     settings: AppSettings,
+    aiWaiting: Boolean,
     coachTargets: SnapshotStateMap<String, Rect>,
     onAddMemo: () -> Unit,
     onEditMemo: (ConsultMemo) -> Unit,
+    onOpenOrigMemos: () -> Unit,
     onClearAi: () -> Unit,
-    onOpenVisits: () -> Unit,
-    onEditVisit: (Visit) -> Unit,
-    onSummarizeVisit: (Visit) -> Unit,
+    onOpenHistory: () -> Unit,
     onAi: () -> Unit,
     onPaste: () -> Unit,
 ) {
@@ -242,10 +244,10 @@ private fun PrepPane(
     val both = kinds.size >= 2
     val c = AppTheme.colors
     var memosExpanded by rememberSaveable { mutableStateOf(false) }
-    var aiOpen by rememberSaveable { mutableStateOf(false) }
-    var adviceOpen by rememberSaveable { mutableStateOf(false) }
+    val aiKinds = kinds.filter { data.aiSummaries[it] != null }
+    val isOrganized = aiKinds.isNotEmpty()
 
-    // 話すこと(4件以上あるときは最新3件だけ見せ、残りはたたむ)
+    // 話すこと（3状態: 未整理 / 貼り付け待ち / 整理済み）
     AppCard(Modifier.coachTarget(CoachId.VISIT_MEMO, coachTargets)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CardTitle("話すこと", Modifier.weight(1f), icon = AppIcons.Talk)
@@ -254,165 +256,144 @@ private fun PrepPane(
             }
             AppIconButton(AppIcons.Plus, "話すことを追加", onAddMemo)
         }
-        if (data.memos.isEmpty()) EmptyText("なし")
-        val visibleMemos = if (memosExpanded || data.memos.size <= 3) data.memos else data.memos.take(3)
-        visibleMemos.forEach { m ->
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable { onEditMemo(m) }
-                    .semantics(mergeDescendants = true) { contentDescription = "${m.text}(押すと直せます)" }
-                    .padding(vertical = 4.dp, horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    m.createdDate().md(),
-                    fontSize = 13.sp,
-                    color = c.muted,
-                    modifier = Modifier.align(Alignment.Top).padding(top = 2.dp),
-                )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    MemoBadges(m, both)
-                    Text(m.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Chevron()
-            }
-        }
-        if (data.memos.size > 3) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 36.dp)
-                    .clickable { memosExpanded = !memosExpanded }
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    if (memosExpanded) "たたむ" else "ほか ${data.memos.size - 3}件をすべて見る",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = c.accent,
-                    modifier = Modifier.weight(1f),
-                )
-                Chevron(Modifier.rotate(if (memosExpanded) 90f else 0f))
-            }
-        }
-        HorizontalDivider(color = c.line)
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-        ) {
-            MiniButton("AIで整理", onAi, icon = AppIcons.Ai, tone = Tone.Accent)
-            MiniButton("答えを貼る", onPaste)
-        }
-    }
 
-    // AIの整理(貼ってあるときだけ。デフォルト折りたたみ)
-    val aiKinds = kinds.filter { data.aiSummaries[it] != null }
-    if (aiKinds.isNotEmpty()) {
-        AppCard {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 40.dp)
-                    .clickable { aiOpen = !aiOpen },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CardTitle(if (both) "AIの整理" else "AIの整理（${Kind.label(aiKinds[0])}向け）", Modifier.weight(1f), icon = AppIcons.Ai)
-                Text("反映済み", fontSize = 13.sp, color = c.accent, fontWeight = FontWeight.Bold)
-                Chevron(Modifier.rotate(if (aiOpen) 90f else 0f))
-            }
-            AnimatedVisibility(visible = aiOpen) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HorizontalDivider(color = c.line)
-                    aiKinds.forEachIndexed { i, k ->
-                        if (i > 0) HorizontalDivider(color = c.line)
-                        if (both) KindBadge(k)
-                        AiSummaryView(data.aiSummaries.getValue(k).text, accentColor = kindColor(k))
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        MiniButton("消す", onClearAi)
-                    }
-                }
-            }
-        }
-    }
-
-    // 前回のアドバイス(デフォルト折りたたみ)
-    val last = kinds.mapNotNull { data.lastVisit(it) }
-    if (last.isNotEmpty()) {
-        AppCard {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 40.dp)
-                    .clickable { adviceOpen = !adviceOpen },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CardTitle("前回のアドバイス", Modifier.weight(1f), icon = AppIcons.Visit)
-                Text(
-                    if (last.size == 1) parseDate(last[0].date).md() else "${last.size}件",
-                    fontSize = 13.sp,
-                    color = c.muted,
-                )
-                Chevron(Modifier.rotate(if (adviceOpen) 90f else 0f))
-            }
-            AnimatedVisibility(visible = adviceOpen) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HorizontalDivider(color = c.line)
-                    last.forEach { v ->
-                        var renderedLines by remember(v.id, v.feedback) { mutableStateOf(0) }
-                        val showSummarize = isLongAdvice(v.feedback) || renderedLines >= 3
-                        KindStrip(v.kind) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                KindBadge(v.kind)
-                                Text(parseDate(v.date).mdw(), fontSize = 13.sp, color = c.muted, modifier = Modifier.weight(1f))
-                                MiniButton("編集", { onEditVisit(v) })
-                            }
-                            Text(
-                                v.feedback,
-                                fontSize = 15.sp,
-                                onTextLayout = { renderedLines = it.lineCount },
-                            )
-                            if (showSummarize) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                    MiniButton("AIで要約", { onSummarizeVisit(v) }, icon = AppIcons.Ai, tone = Tone.Accent)
-                                }
-                            }
+        if (isOrganized) {
+            // 整理済み: 整理された内容を種別ごとに表示
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                aiKinds.forEach { k ->
+                    val col = kindColor(k)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(c.paper),
+                    ) {
+                        Box(Modifier.width(3.dp).fillMaxHeight().background(col))
+                        Column(
+                            Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (both) KindBadge(k)
+                            AiSummaryView(data.aiSummaries.getValue(k).text, accentColor = col)
                         }
                     }
                 }
             }
+        } else {
+            // 未整理・貼り付け待ち: 元のメモ一覧
+            if (data.memos.isEmpty()) EmptyText("なし")
+            val visibleMemos = if (memosExpanded || data.memos.size <= 3) data.memos else data.memos.take(3)
+            visibleMemos.forEach { m ->
+                MemoListRow(memo = m, both = both, onClick = { onEditMemo(m) })
+            }
+            if (data.memos.size > 3) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 36.dp)
+                        .clickable { memosExpanded = !memosExpanded }
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (memosExpanded) "たたむ" else "ほか ${data.memos.size - 3}件をすべて見る",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = c.accent,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Chevron(Modifier.rotate(if (memosExpanded) 90f else 0f))
+                }
+            }
+        }
+
+        HorizontalDivider(color = c.line)
+
+        when {
+            isOrganized -> {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PrepIconButton(
+                        icon = AppIcons.Eye,
+                        label = "元のメモを見る",
+                        onClick = onOpenOrigMemos,
+                    )
+                    PrepIconButton(
+                        icon = AppIcons.Undo,
+                        label = "整理をやり直す",
+                        onClick = onClearAi,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    MiniButton("整理済み", {}, icon = AppIcons.Check, enabled = false)
+                }
+            }
+            aiWaiting -> {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    MiniButton("答えを貼る", onPaste, icon = AppIcons.Paste, tone = Tone.Accent)
+                }
+            }
+            else -> {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    MiniButton("AIで整理", onAi, icon = AppIcons.Ai, tone = Tone.Accent)
+                }
+            }
         }
     }
 
-    // 過去の記録(旧: これまで)
-    val pastTitle = if (kinds.size == 1) "過去の${Kind.label(kinds[0])}" else "過去の記録"
-    Surface(
-        onClick = onOpenVisits,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        shape = MaterialTheme.shapes.medium,
-        color = c.surface,
-        border = BorderStroke(1.dp, c.line.copy(alpha = 0.65f)),
+    // 振り返り入口（タイトルのみ・サブテキストなし）
+    EntryButton(
+        title = "振り返り",
+        onClick = onOpenHistory,
+        icon = AppIcons.Doc,
+        modifier = Modifier.coachTarget(CoachId.HISTORY, coachTargets),
+    )
+}
+
+@Composable
+private fun MemoListRow(memo: ConsultMemo, both: Boolean, onClick: () -> Unit) {
+    val c = AppTheme.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 40.dp)
+            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "${memo.text}(押すと直せます)" }
+            .padding(vertical = 4.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(AppIcons.Rec, null, Modifier.size(18.dp), tint = c.muted)
-            Text(pastTitle, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            Text(
-                "${data.visits.count { it.kind in kinds }}回・話したこと ${data.talked.size}件",
-                fontSize = 13.sp,
-                color = c.muted,
-            )
-            Chevron()
+        Text(
+            memo.createdDate().md(),
+            fontSize = 13.sp,
+            color = c.muted,
+            modifier = Modifier.align(Alignment.Top).padding(top = 2.dp),
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            MemoBadges(memo, both)
+            Text(memo.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Chevron()
+    }
+}
+
+@Composable
+private fun PrepIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val c = AppTheme.colors
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .size(38.dp)
+            .semantics { contentDescription = label },
+        shape = RoundedCornerShape(10.dp),
+        color = c.surface,
+        border = BorderStroke(1.dp, c.line),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = c.muted)
         }
     }
 }

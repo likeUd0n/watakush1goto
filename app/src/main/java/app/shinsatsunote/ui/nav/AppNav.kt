@@ -38,7 +38,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -241,6 +243,7 @@ fun AppNav(
                         coachTargets = coachTargets,
                         onHelp = { help = true },
                         onOpenMemo = { navController.navigate(Routes.memo(it)) },
+                        onOpenHistory = { navController.navigate(Routes.HISTORY) },
                     )
                 }
                 composable(Routes.MEMO, listOf(navArgument("id") { type = NavType.LongType })) { e ->
@@ -259,7 +262,9 @@ fun AppNav(
                 }
                 composable(Routes.HISTORY) {
                     HistoryScreen(
+                        vm = vm,
                         data = appData,
+                        settings = settings,
                         onBack = navController::popBackStack,
                         onOpenSleep = { navController.navigate(Routes.sleep(it)) },
                         onOpenCondition = { d, id -> navController.navigate(Routes.condition(d, id)) },
@@ -328,8 +333,8 @@ private fun TabItem(
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier
-            .widthIn(min = 72.dp)
-            .heightIn(min = 48.dp)
+            .widthIn(min = 84.dp)
+            .heightIn(min = 52.dp)
             .clip(shape)
             .then(
                 if (selected) {
@@ -343,9 +348,21 @@ private fun TabItem(
             )
             .selectable(selected = selected, onClick = onClick, role = Role.Tab)
             .semantics { contentDescription = label }
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp), tint = tint)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp), tint = tint)
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = tint,
+                maxLines = 1,
+            )
+        }
     }
 }

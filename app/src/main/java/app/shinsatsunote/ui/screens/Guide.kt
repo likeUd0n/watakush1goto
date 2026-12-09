@@ -103,13 +103,6 @@ fun recordCoachSteps(firstLaunch: Boolean, hasVisitTab: Boolean): List<CoachStep
             body = "ココロとカラダを5段階とひとことで残します。1日に何度でも記録でき、押すとあとから直せます。",
         ),
     )
-    add(
-        CoachStep(
-            targetId = CoachId.HISTORY,
-            title = "振り返り",
-            body = "月ごとのグラフや週ごとの一覧で、調子と睡眠の推移をゆっくり振り返れます。",
-        ),
-    )
     if (hasVisitTab) {
         add(
             CoachStep(
@@ -122,10 +115,17 @@ fun recordCoachSteps(firstLaunch: Boolean, hasVisitTab: Boolean): List<CoachStep
             CoachStep(
                 targetId = CoachId.VISIT_TAB,
                 title = "診察・カウンセリングへ",
-                body = "書きためたメモをAIで整理したり、先生に見せるまとめ画面を開けます。このガイドは右上の「？」からいつでも見直せます。",
+                body = "書きためたメモをAIで整理したり、先生に見せるまとめ画面・振り返りを開けます。このガイドは右上の「？」からいつでも見直せます。",
             ),
         )
     } else {
+        add(
+            CoachStep(
+                targetId = CoachId.HISTORY,
+                title = "振り返り",
+                body = "月ごとのグラフや週ごとの一覧で、調子と睡眠の推移をゆっくり振り返れます。",
+            ),
+        )
         add(
             CoachStep(
                 targetId = CoachId.RECORD_GUIDE,
@@ -152,6 +152,11 @@ fun visitCoachSteps(): List<CoachStep> = listOf(
         targetId = CoachId.VISIT_MEMO,
         title = "話すこととAIで整理",
         body = "メモを押すと編集や診察・カウンセリングの指定ができます。「AIで整理」で手持ちのAIに要約を頼めます。",
+    ),
+    CoachStep(
+        targetId = CoachId.HISTORY,
+        title = "振り返り",
+        body = "調子・睡眠のグラフや、前回のアドバイス・過去の診察記録をまとめて振り返れます。",
     ),
     CoachStep(
         targetId = CoachId.VISIT_GUIDE,

@@ -118,7 +118,7 @@ fun HeaderIconTile(
         border = BorderStroke(1.dp, c.line.copy(alpha = 0.85f)),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = label, modifier = Modifier.size(23.dp), tint = c.ink.copy(alpha = 0.78f))
+            Icon(icon, contentDescription = label, modifier = Modifier.size(22.dp), tint = c.ink.copy(alpha = 0.78f))
         }
     }
 }
@@ -144,6 +144,7 @@ fun EntryButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     subtitle: String? = null,
+    subtitleContent: (@Composable () -> Unit)? = null,
     muted: Boolean = false,
 ) {
     val c = AppTheme.colors
@@ -190,7 +191,9 @@ fun EntryButton(
                     style = MaterialTheme.typography.titleMedium,
                     color = if (muted) c.ink.copy(alpha = 0.78f) else c.ink,
                 )
-                if (subtitle != null) {
+                if (subtitleContent != null) {
+                    subtitleContent()
+                } else if (subtitle != null) {
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.bodySmall,

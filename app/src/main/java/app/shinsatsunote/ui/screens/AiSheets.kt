@@ -132,6 +132,7 @@ fun AiShareSheet(
     prompt: AiPrompt,
     kinds: List<String>,
     aiApp: AiApp,
+    onSent: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     AiStepFlowSheet(
@@ -142,6 +143,7 @@ fun AiShareSheet(
         footerNote = "AIアプリに渡した内容は、そのAIの会社に送られます。",
         aiApp = aiApp,
         vm = vm,
+        onSent = onSent,
         onSave = { raw ->
             vm.saveAiAnswer(raw.trim(), kinds)
             onDismiss()
@@ -197,6 +199,7 @@ private fun AiStepFlowSheet(
     aiApp: AiApp,
     vm: AppViewModel,
     transformPaste: (String) -> String = { it },
+    onSent: () -> Unit = {},
     onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -272,6 +275,7 @@ private fun AiStepFlowSheet(
                     Surface(
                         onClick = {
                             launchAiApp(context, aiApp, prompt.text, vm::toast)
+                            onSent()
                             step = 2
                         },
                         modifier = Modifier
@@ -302,6 +306,7 @@ private fun AiStepFlowSheet(
                         onClick = {
                             copyText(context, prompt.text)
                             vm.toast("コピーしました")
+                            onSent()
                             step = 2
                         },
                     )

@@ -514,61 +514,6 @@ fun VisitEditSheet(
     }
 }
 
-// ---- 過去の記録と話したこと ----
-@Composable
-fun VisitsSheet(
-    vm: AppViewModel,
-    data: AppData,
-    settings: AppSettings,
-    onAddVisit: () -> Unit,
-    onEditVisit: (Visit) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val c = AppTheme.colors
-    val title = if (settings.kinds.size == 1) "過去の${Kind.label(settings.kinds[0])}" else "過去の記録"
-    AppSheet(title, onDismiss) {
-        Text("記録（タップで編集）", style = MaterialTheme.typography.titleSmall)
-        val visits = data.visits.filter { it.kind in settings.kinds }
-        if (visits.isEmpty()) Text("なし", style = MaterialTheme.typography.bodySmall)
-        visits.forEachIndexed { idx, v ->
-            if (idx > 0) HorizontalDivider(color = c.line)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable { onEditVisit(v) }
-                    .semantics(mergeDescendants = true) {
-                        contentDescription = "${parseDate(v.date).mdw()} ${Kind.label(v.kind)} ${v.feedback}（押すと直せます）"
-                    }
-                    .padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(parseDate(v.date).mdw(), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        KindBadge(v.kind)
-                    }
-                    Text(v.talkedSummary, fontSize = 13.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(v.feedback, fontSize = 14.sp, color = c.accent, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                }
-                Chevron()
-            }
-        }
-        MiniButton("＋ 予定になかった日を記録", onAddVisit)
-        Text("話したこと", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-        if (data.talked.isEmpty()) Text("なし", style = MaterialTheme.typography.bodySmall)
-        data.talked.forEach { m ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(m.createdDate().md(), fontSize = 13.sp, color = c.muted)
-                Text(m.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                MiniButton("戻す", { vm.returnTalked(m) }, modifier = Modifier.semantics { contentDescription = "「${m.text.take(16)}」を話すことへ戻す" })
-            }
-        }
-        SheetActions { SubButton("閉じる", onDismiss) }
-    }
-}
-
 /** 相談メモの小さな印(.pill) */
 @Composable
 fun MemoPill(label: String, col: Color) {

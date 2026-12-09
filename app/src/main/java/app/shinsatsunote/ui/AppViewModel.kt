@@ -68,6 +68,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 診察タブのモード("prep" = 準備 / "show" = 見せる) */
     val visitMode = MutableStateFlow("prep")
 
+    /** AIで整理の文をコピー・送信済みで、返答の貼り付けを待っているか */
+    val aiWaiting = MutableStateFlow(false)
+
     init {
         // 省電力等で深夜のアラームが飛んでいた場合、起動時に1日1回分を補完する
         viewModelScope.launch {
@@ -201,6 +204,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (raw.isBlank() || kinds.isEmpty()) return@launch
         val parsed = parseAiAnswer(raw, kinds)
         repo.saveAiSummaries(parsed.summaries)
+        aiWaiting.value = false
         val n = if (kinds.size >= 2) repo.tagMemos(parsed.tags) else 0
         toast(if (n > 0) "保存し、${n}件を自動で分けました" else "保存しました")
     }
@@ -322,6 +326,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearAiSummaries() = viewModelScope.launch {
+        aiWaiting.value = false
         val old = repo.clearAiSummaries()
         if (old.isNotEmpty()) toast("消しました") { repo.restoreAiSummaries(old) }
     }
