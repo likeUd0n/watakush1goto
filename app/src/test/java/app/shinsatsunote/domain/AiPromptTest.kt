@@ -48,6 +48,7 @@ class AiPromptTest {
         assertTrue(p.text.contains("11/12 ココロふつう カラダふつう 睡眠 6時間30分 朝がだるい"))
         assertFalse(p.text.contains("ココロ3.0"))
         assertTrue(p.text.contains("ルール："))
+        assertTrue(p.text.contains("コードブロック（```）"))
         assertTrue(p.text.contains("全体の傾向を簡潔にまとめる"))
         // 固定・優先度タグ付きメモがないときは対応ルールを省く
         assertFalse(p.text.contains("【必ず診察】"))
@@ -233,11 +234,45 @@ class AiPromptTest {
         assertEquals("", freeText[0].heading)
         assertEquals("1行目の本文です。\n2行目の本文です。", freeText[0].body)
 
-        // parseAiAnswer でもエスケープを解除してセクション・メモ番号を取り出せる
-        val escapedAnswer = "【診察】\nメモ: \\#3, \\#5\n1\\. **寝つきの悪さ**\n夜1時過ぎまで眠れない"
+        // parseAiAnswer でもエスケープや行末のハード改行バックスラッシュを解除して分割できる
+        val escapedAnswer = "【診察】\\\nメモ: \\#3, \\#5\n\n1\\. 入眠の遅れと睡眠時間のばらつき\\\n夜1時以降まで眠れない日がある。\n\n【カウンセリング】\\\nメモ: なし\n\n1\\. 苦しさと没頭への向き合い方\\\n40％程度の心地よさでよいと考える。"
         val parsed = parseAiAnswer(escapedAnswer, listOf(Kind.DOC, Kind.COUN))
         assertEquals(mapOf(3L to Kind.DOC, 5L to Kind.DOC), parsed.tags)
-        assertEquals("1. **寝つきの悪さ**\n夜1時過ぎまで眠れない", parsed.summaries[Kind.DOC])
+        assertEquals("1. 入眠の遅れと睡眠時間のばらつき\n夜1時以降まで眠れない日がある。", parsed.summaries[Kind.DOC])
+        assertEquals("1. 苦しさと没頭への向き合い方\n40％程度の心地よさでよいと考える。", parsed.summaries[Kind.COUN])
+
+        // クリップボード経由で改行がスペースに潰れた1行形式でも見出しと補足を分離できる
+        val collapsed = """
+            1. 入眠の遅れと睡眠時間のばらつき 夜1時以降まで眠れない日があり、睡眠時間が5〜9時間半とばらつく。
+            2. 睡眠時間と朝のだるさ 8時間前後眠れても朝にだるさが残る日がある。
+        """.trimIndent()
+        val cItems = parseAiSummaryItems(collapsed)
+        assertEquals(2, cItems.size)
+        assertEquals("入眠の遅れと睡眠時間のばらつき", cItems[0].heading)
+        assertEquals("夜1時以降まで眠れない日があり、睡眠時間が5〜9時間半とばらつく。", cItems[0].body)
+        assertEquals("睡眠時間と朝のだるさ", cItems[1].heading)
+        assertEquals("8時間前後眠れても朝にだるさが残る日がある。", cItems[1].body)
+
+        // コードブロック（```）で囲まれた返答からフェンス行を除いて正しくパースできる
+        val fenced = """
+            ```text
+            【診察】
+            メモ: #1, #2
+            1. **入眠の遅れ**
+            夜1時以降まで眠れない日がある。
+
+            【カウンセリング】
+            メモ: #3
+            1. **気持ちの整理**
+            無理に没頭しようとしすぎない。
+            ```
+
+            ※この返答をコピーして、アプリの「答えを貼る」に貼り付けてください。
+        """.trimIndent()
+        val fParsed = parseAiAnswer(fenced, listOf(Kind.DOC, Kind.COUN))
+        assertEquals(mapOf(1L to Kind.DOC, 2L to Kind.DOC, 3L to Kind.COUN), fParsed.tags)
+        assertEquals("1. **入眠の遅れ**\n夜1時以降まで眠れない日がある。", fParsed.summaries[Kind.DOC])
+        assertEquals("1. **気持ちの整理**\n無理に没頭しようとしすぎない。", fParsed.summaries[Kind.COUN])
     }
 
     @Test

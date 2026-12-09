@@ -35,18 +35,18 @@ private fun buildPromptAsk(
         }
         if (hasPinned) add("【必ず診察】【必ずカウンセリング】のメモは指定の相手から動かさない")
         if (hasPriority) add("【優先】は必ず含め、【時間があれば】は余裕があれば含める")
-        add("各項目は「1行目: 短い見出し（15〜20字）」「2行目: 補足1文」の2行にする")
+        add("各項目は「1行目: **短い見出し（15〜20字）**」「2行目: 補足1文」の2行にする")
         if (both) {
             add("細かい日付の羅列・未入力の注釈・本文中の #番号・診断や断定は書かず、全体の傾向を簡潔にまとめる")
         } else {
             add("細かい日付の羅列・未入力の注釈・診断や断定は書かず、全体の傾向を簡潔にまとめる")
         }
-        add("前置きや挨拶は書かず、最後に1行あけて下の案内行だけを添える")
+        add("要約はコードブロック（```）の中に出力し、前置きや挨拶は書かない。最後にコードブロックの外で1行あけて下の案内行だけを添える")
     }
     val format = if (both) {
-        "【診察】\nメモ: #番号, #番号\n1. 短い見出し\n補足1文\n\n【カウンセリング】\nメモ: #番号\n1. 短い見出し\n補足1文\n\n$FOOTER_LINE_TEXT"
+        "```\n【診察】\nメモ: #番号, #番号\n1. **短い見出し**\n補足1文\n\n【カウンセリング】\nメモ: #番号\n1. **短い見出し**\n補足1文\n```\n\n$FOOTER_LINE_TEXT"
     } else {
-        "1. 短い見出し\n補足1文\n\n$FOOTER_LINE_TEXT"
+        "```\n1. **短い見出し**\n補足1文\n```\n\n$FOOTER_LINE_TEXT"
     }
     return buildString {
         append(intro)
@@ -149,15 +149,21 @@ private fun stripFooter(text: String): String {
 }
 
 private val MD_ESCAPE = Regex("""\\([.\-()\[\]*#:_!~+])""")
-private fun unescapeMarkdown(s: String): String = MD_ESCAPE.replace(s, "$1")
+private val MD_LINE_BREAK = Regex("""[ \t]*\\(?=\n|$)""")
+private val CODE_FENCE_LINE = Regex("""^[ \t]*```[^\n]*$""")
+private fun unescapeMarkdown(s: String): String =
+    MD_ESCAPE.replace(MD_LINE_BREAK.replace(s, ""), "$1")
+
+private fun stripCodeFences(s: String): String =
+    s.lines().filterNot { CODE_FENCE_LINE.matches(it) }.joinToString("\n").trim()
 
 /**
  * 答えから【診察】【カウンセリング】の要約と、「メモ: #番号」の振り分けを取り出す。
- * 末尾に付けた貼り付け案内行は自動で取り除く。
+ * 末尾に付けた貼り付け案内行やコードブロックのフェンス行は自動で取り除く。
  * 見出しがなければ全体を1つの要約として、両方使うときは診察へ、片方ならその相手へ入れる
  */
 fun parseAiAnswer(raw: String, kinds: List<String>): ParsedAi {
-    val text = stripFooter(unescapeMarkdown(raw.replace("\r\n", "\n")).trim())
+    val text = stripCodeFences(stripFooter(unescapeMarkdown(raw.replace("\r\n", "\n")).trim()))
     val hits = SECTION.findAll(text).toList()
     if (hits.isEmpty()) {
         val target = if (kinds.size >= 2) Kind.DOC else kinds.first()
@@ -185,10 +191,13 @@ fun parseAiAnswer(raw: String, kinds: List<String>): ParsedAi {
 /** 画面表示用に構造化したAI整理の1項目 */
 data class AiSummaryItem(val number: String?, val heading: String, val body: String)
 
-private val ITEM_HEAD = Regex("""^[ \t]*(?:#+[ \t]+)?(\*\*)?(?:([0-9０-９]+)[.．)）]|([・\-*•]))(?:\*\*)?[ \t　]+(.*)$""")
+private val ITEM_HEAD = Regex(
+    """^[ \t]*(?:#+[ \t]+)?(\*\*)?(?:([0-9０-９]+)(?:[.．)）](?:\*\*)?[ \t　]+|[．）](?:\*\*)?[ \t　]*|[.)](?:\*\*)?(?=\*\*))|([・•])[ \t　]*|([\-*])[ \t　]+)(.*)$"""
+)
 private val INLINE_MEMO_REF = Regex("""[ \t]*[（(\[]\s*(?:メモ\s*[:：]\s*)?#\d+(?:\s*[,、・\s]+#\d+)*\s*[）)\]]""")
 private val BOLD_LEAD = Regex("""^\*\*(.+?)\*\*(?:[：:\s　]+(.*))?$""")
 private val COLON_LEAD = Regex("""^([^。、\n]{2,28})[：:][ \t　]*(.+)$""")
+private val SPACE_LEAD = Regex("""^([^。、！？!?\s　]{3,26})[ \t　]+(.{8,})$""")
 
 private fun toAsciiDigits(s: String): String =
     s.map { if (it in '０'..'９') '0' + (it - '０') else it }.joinToString("")
@@ -207,7 +216,7 @@ private data class RawSummaryItem(val number: String?, val isListItem: Boolean, 
  * 本文中の (#1, #5) などのメモ番号参照や Markdown 記号・エスケープ（`1\.` 等）は表示用に取り除く。
  */
 fun parseAiSummaryItems(text: String): List<AiSummaryItem> {
-    val lines = unescapeMarkdown(text.replace("\r\n", "\n")).lines()
+    val lines = stripCodeFences(unescapeMarkdown(text.replace("\r\n", "\n"))).lines()
     val rawItems = mutableListOf<RawSummaryItem>()
     for (rawLine in lines) {
         val line = rawLine.trim()
@@ -216,7 +225,7 @@ fun parseAiSummaryItems(text: String): List<AiSummaryItem> {
         if (m != null) {
             val leadBold = m.groupValues[1]
             val num = m.groupValues[2].takeIf { it.isNotEmpty() }?.let(::toAsciiDigits)
-            val restOfLine = m.groupValues[4].trim()
+            val restOfLine = m.groupValues[5].trim()
             val normalizedFirst = if (leadBold.isNotEmpty() && !restOfLine.startsWith("**") && restOfLine.contains("**")) {
                 "**$restOfLine"
             } else {
@@ -249,8 +258,13 @@ fun parseAiSummaryItems(text: String): List<AiSummaryItem> {
             else -> {
                 val cleaned = cleanSummaryText(first)
                 val colon = COLON_LEAD.matchEntire(cleaned)
-                if (colon != null) colon.groupValues[1].trim() to colon.groupValues[2].trim()
-                else "" to cleaned
+                val space = if (colon == null) SPACE_LEAD.matchEntire(cleaned) else null
+                when {
+                    colon != null -> colon.groupValues[1].trim() to colon.groupValues[2].trim()
+                    space != null && space.groupValues[1].any { it.code > 0x7F } ->
+                        space.groupValues[1].trim() to space.groupValues[2].trim()
+                    else -> "" to cleaned
+                }
             }
         }
         if (heading.isEmpty() && body.isEmpty()) null else AiSummaryItem(item.number, heading, body)
