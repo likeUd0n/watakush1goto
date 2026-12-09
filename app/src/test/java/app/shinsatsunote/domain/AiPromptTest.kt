@@ -45,7 +45,9 @@ class AiPromptTest {
         assertTrue(p.text.contains("― 前回の診察（11/1(日)）でのアドバイス ―\n睡眠リズム優先"))
         // カウンセリングは前回が無いので30日。長いほうの期間を渡す
         assertTrue(p.text.contains("― 記録（10/15〜11/13） ―"))
-        assertTrue(p.text.contains("11/12 ココロ3.0 カラダ3.0 睡眠 6時間30分 朝がだるい"))
+        assertTrue(p.text.contains("11/12 ココロふつう カラダふつう 睡眠 6時間30分 朝がだるい"))
+        assertFalse(p.text.contains("ココロ3.0"))
+        assertTrue(p.text.contains("一般的な言葉で傾向だけを伝えてください"))
     }
 
     @Test
@@ -179,5 +181,29 @@ class AiPromptTest {
         assertEquals("週2〜3回あり、薬の時間を相談したい。", sItems[0].body)
         assertEquals("朝のだるさ", sItems[1].heading)
         assertEquals("8時間寝ても残る日がある", sItems[1].body)
+    }
+
+    @Test
+    fun adviceSummaryHelpersDetectLongTextAndStripFooter() {
+        assertFalse(isLongAdvice(""))
+        assertFalse(isLongAdvice("-"))
+        assertFalse(isLongAdvice("睡眠リズムを優先しましょう"))
+        assertTrue(isLongAdvice("1行目\n2行目\n3行目"))
+        assertTrue(isLongAdvice("あ".repeat(60)))
+
+        val prompt = buildAdviceSummaryPrompt(
+            kind = Kind.DOC,
+            date = "2026-12-08",
+            feedback = "朝は光を浴びる\nしにたいときは病院へ\n夕方以降はカフェインを控える",
+        )
+        assertEquals(1, prompt.excluded)
+        assertTrue(prompt.text.contains("朝は光を浴びる"))
+        assertFalse(prompt.text.contains("しにたい"))
+        assertTrue(prompt.text.contains("3行以内"))
+
+        val cleaned = parseAdviceSummary(
+            "・朝は光を浴びる\n・夕方以降はカフェインを控える\n\n---\n※この返答をコピーして、アプリの「要約を貼る」に貼り付けてください。",
+        )
+        assertEquals("・朝は光を浴びる\n・夕方以降はカフェインを控える", cleaned)
     }
 }

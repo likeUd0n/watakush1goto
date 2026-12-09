@@ -22,7 +22,8 @@ private const val PRIORITY_GUIDE =
     "【優先】が付いているメモは必ず要約に含め、【時間があれば】が付いているメモは、ほかに大事なことがなければ含めてください。"
 
 private const val FORMAT_GUIDE =
-    "各項目は「1行目: **要点の見出し（15〜20字）**」「2行目: 補足（1文、必要な日付や数値だけ）」の2行で簡潔に書き、長文にしないでください。" +
+    "各項目は「1行目: **要点の見出し（15〜20字）**」「2行目: 補足（短い1文）」の2行で簡潔に書き、長文にしないでください。" +
+        "ココロやカラダの数値（例: 2.0、4.0）や細かい日付の羅列、「未入力・記録なし」の注釈は書かず、「元気」「落ち着いている」「しんどい」「だるい」など一般的な言葉で傾向だけを伝えてください。" +
         "本文中にメモの #番号（例: (#1)）は書かないでください。"
 
 private const val ASK_BOTH =
@@ -85,7 +86,7 @@ fun buildAiPrompt(
         if (both) "[#${m.id}] $pin$d ${m.text}" else "$pin$d ${m.text}"
     }.ifEmpty { "(なし)" }
 
-    fun avg(values: List<Int?>) = values.filterNotNull().takeIf { it.isNotEmpty() }?.average()?.let { "%.1f".format(it) } ?: "-"
+    fun moodWord(avg: Double?) = avg?.level()?.let(::levelWord) ?: "-"
     val recordLines = days.reversed().mapNotNull { d ->
         val k = d.key()
         val sr = data.sleeps[k]
@@ -102,7 +103,7 @@ fun buildAiPrompt(
                 else -> true
             }
         }.joinToString(" / ")
-        "${d.md()} ココロ${avg(conds.map { it.mind })} カラダ${avg(conds.map { it.body })} 睡眠 $sleep" +
+        "${d.md()} ココロ${moodWord(conds.avgMind())} カラダ${moodWord(conds.avgBody())} 睡眠 $sleep" +
             if (notes.isNotEmpty()) " $notes" else ""
     }.joinToString("\n")
 
@@ -233,3 +234,42 @@ fun parseAiSummaryItems(text: String): List<AiSummaryItem> {
         if (heading.isEmpty() && body.isEmpty()) null else AiSummaryItem(num, heading, body)
     }
 }
+
+private const val ADVICE_FOOTER_GUIDE =
+    "前置きや挨拶は書かず、要約だけを出力してください。" +
+        "最後に1行あけて、次の1行だけをそのまま添えてください：\n" +
+        "※この返答をコピーして、アプリの「要約を貼る」に貼り付けてください。"
+
+/** アドバイスが3行以上相当の長文か判定する（空や「-」は false） */
+fun isLongAdvice(text: String): Boolean {
+    val t = text.trim()
+    if (t.isEmpty() || t == "-") return false
+    return t.lines().size >= 3 || t.length >= 60
+}
+
+/** 長いアドバイスを外部AIで3行以内に要約するためのプロンプトを作る */
+fun buildAdviceSummaryPrompt(kind: String, date: String, feedback: String): AiPrompt {
+    var excluded = 0
+    val safeLines = feedback.replace("\r\n", "\n").lines().filter { line ->
+        if (line.isNotBlank() && looksLikeCrisis(line)) {
+            excluded++
+            false
+        } else {
+            true
+        }
+    }.joinToString("\n").trim()
+    val label = Kind.label(kind)
+    val text = buildString {
+        append("次の${label}（${parseDate(date).mdw()}）でもらったアドバイスが長いため、")
+        append("あとで見返しやすいように大事なポイントだけを3行以内（箇条書き・各1文）で簡潔にまとめてください。")
+        append("元の意図や具体的な指示（薬・生活の工夫など）は落とさないでください。\n")
+        append(ADVICE_FOOTER_GUIDE)
+        append("\n\n― アドバイス ―\n")
+        append(safeLines.ifEmpty { "(なし)" })
+    }
+    return AiPrompt(text, excluded)
+}
+
+/** AIが返したアドバイス要約から貼り付け案内行や余計な区切り線を取り除く */
+fun parseAdviceSummary(raw: String): String =
+    stripFooter(raw.replace("\r\n", "\n").trim())

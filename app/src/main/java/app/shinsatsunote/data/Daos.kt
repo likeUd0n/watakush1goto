@@ -85,6 +85,12 @@ interface VisitDao {
 
     @Insert
     suspend fun insert(visit: Visit): Long
+
+    @Upsert
+    suspend fun upsert(visit: Visit)
+
+    @Delete
+    suspend fun delete(visit: Visit)
 }
 
 @Dao

@@ -39,12 +39,33 @@ enum class VisitInterval(val code: String, val label: String) {
     }
 }
 
+/** AI連携で開くアプリ。packageName が null のときは毎回共有シートで選ぶ */
+enum class AiApp(
+    val code: String,
+    val label: String,
+    val packageName: String?,
+    val badgeText: String,
+    val badgeColorHex: Long,
+) {
+    CHATGPT("chatgpt", "ChatGPT", "com.openai.chatgpt", "G", 0xFF10A37F),
+    GEMINI("gemini", "Gemini", "com.google.android.apps.bard", "✦", 0xFF4E7BF2),
+    CLAUDE("claude", "Claude", "com.anthropic.claude", "C", 0xFFC96A42),
+    CHOOSE_EACH("choose", "毎回選ぶ", null, "⋯", 0xFF64748B),
+    ;
+
+    companion object {
+        fun fromCode(code: String?): AiApp = entries.firstOrNull { it.code == code } ?: CHATGPT
+    }
+}
+
 /** アプリ設定。「使うもの」をオフにしても記録は消さず、見せないだけにする */
 data class AppSettings(
     val useDoc: Boolean = true,
     val useCoun: Boolean = true,
     val onboardingDone: Boolean = false,
     val aiGuideDone: Boolean = false,
+    val aiAppSelected: Boolean = false,
+    val aiApp: AiApp = AiApp.CHATGPT,
     val remindSleepOn: Boolean = false,
     val remindSleepMin: Int = DEFAULT_REMIND_SLEEP_MIN,
     val remindCondOn: Boolean = false,
@@ -94,6 +115,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
         val USE_COUN = booleanPreferencesKey("useCoun")
         val ONBOARDING_DONE = booleanPreferencesKey("onboardingDone")
         val AI_GUIDE_DONE = booleanPreferencesKey("aiGuideDone")
+        val AI_APP_SELECTED = booleanPreferencesKey("aiAppSelected")
+        val AI_APP = stringPreferencesKey("aiApp")
         val REMIND_SLEEP_ON = booleanPreferencesKey("remindSleepOn")
         val REMIND_SLEEP_MIN = intPreferencesKey("remindSleepMin")
         val REMIND_COND_ON = booleanPreferencesKey("remindCondOn")
@@ -115,6 +138,8 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
             useCoun = p[Keys.USE_COUN] ?: true,
             onboardingDone = p[Keys.ONBOARDING_DONE] ?: false,
             aiGuideDone = p[Keys.AI_GUIDE_DONE] ?: false,
+            aiAppSelected = p[Keys.AI_APP_SELECTED] ?: false,
+            aiApp = AiApp.fromCode(p[Keys.AI_APP]),
             remindSleepOn = p[Keys.REMIND_SLEEP_ON] ?: false,
             remindSleepMin = p[Keys.REMIND_SLEEP_MIN] ?: AppSettings.DEFAULT_REMIND_SLEEP_MIN,
             remindCondOn = p[Keys.REMIND_COND_ON] ?: false,
@@ -145,6 +170,13 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
 
     suspend fun setAiGuideDone() {
         store.edit { it[Keys.AI_GUIDE_DONE] = true }
+    }
+
+    suspend fun setAiApp(app: AiApp) {
+        store.edit {
+            it[Keys.AI_APP] = app.code
+            it[Keys.AI_APP_SELECTED] = true
+        }
     }
 
     suspend fun setRemindOn(kind: ReminderKind, on: Boolean) {

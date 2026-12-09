@@ -115,6 +115,10 @@ class Repository(private val db: AppDatabase) {
         if (next != null) appointmentDao.upsert(next.copy(kind = kind))
     }
 
+    suspend fun updateVisit(visit: Visit) = visitDao.upsert(visit)
+    suspend fun restoreVisit(visit: Visit) = visitDao.upsert(visit)
+    suspend fun deleteVisit(visit: Visit) = visitDao.delete(visit)
+
     // ---- 次の予定 ----
     /** 相手ごとに置き換える。null なら消す */
     suspend fun setAppointments(values: Map<String, Appointment?>) = db.withTransaction {

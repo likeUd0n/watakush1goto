@@ -50,6 +50,7 @@ import app.shinsatsunote.data.AppData
 import app.shinsatsunote.data.AppSettings
 import app.shinsatsunote.data.ConsultMemo
 import app.shinsatsunote.data.Kind
+import app.shinsatsunote.data.Visit
 import app.shinsatsunote.domain.key
 import app.shinsatsunote.domain.md
 import app.shinsatsunote.domain.mdw
@@ -87,6 +88,7 @@ import app.shinsatsunote.ui.components.SummaryRow
 import app.shinsatsunote.ui.components.periodAverage
 import app.shinsatsunote.domain.AiPrompt
 import app.shinsatsunote.domain.buildAiPrompt
+import app.shinsatsunote.domain.isLongAdvice
 import app.shinsatsunote.domain.parseAiSummaryItems
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -106,8 +108,10 @@ fun VisitScreen(
     val mode by vm.visitMode.collectAsState()
     var sheet by remember { mutableStateOf(Sheet.None) }
     var visitForm by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var editingVisit by remember { mutableStateOf<Visit?>(null) }
+    var summarizingVisit by remember { mutableStateOf<Visit?>(null) }
     var aiPrompt by remember { mutableStateOf<AiPrompt?>(null) }
-    var aiTutorial by remember { mutableStateOf(false) }
+    var pendingAiAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var paste by remember { mutableStateOf(false) }
     var lastPrompt by rememberSaveable { mutableStateOf<String?>(null) }
     val kinds = settings.kinds
@@ -117,6 +121,14 @@ fun VisitScreen(
         val p = buildAiPrompt(data, kinds, LocalDate.now())
         lastPrompt = p.text
         aiPrompt = p
+    }
+
+    fun requireAiAppThen(action: () -> Unit) {
+        if (!settings.aiAppSelected) {
+            pendingAiAction = action
+        } else {
+            action()
+        }
     }
 
     ScreenColumn {
@@ -153,9 +165,9 @@ fun VisitScreen(
                 onEditMemo = { onOpenMemo(it.id) },
                 onClearAi = vm::clearAiSummaries,
                 onOpenVisits = { sheet = Sheet.Visits },
-                onAi = {
-                    if (!settings.aiGuideDone) aiTutorial = true else openAiShare()
-                },
+                onEditVisit = { editingVisit = it },
+                onSummarizeVisit = { v -> requireAiAppThen { summarizingVisit = v } },
+                onAi = { requireAiAppThen(::openAiShare) },
                 onPaste = { paste = true },
             )
         } else {
@@ -168,29 +180,44 @@ fun VisitScreen(
         Sheet.Visits -> VisitsSheet(
             vm, data, settings,
             onAddVisit = { sheet = Sheet.None; visitForm = kinds[0] to LocalDate.now().key() },
+            onEditVisit = { sheet = Sheet.None; editingVisit = it },
             onDismiss = { sheet = Sheet.None },
         )
         Sheet.None -> Unit
     }
     visitForm?.let { (k, d) -> VisitFormSheet(vm, data, settings, k, d) { visitForm = null } }
-    if (aiTutorial) {
-        AiTutorialSheet(
-            onContinue = {
-                aiTutorial = false
-                if (!settings.aiGuideDone) vm.setAiGuideDone()
-                openAiShare()
+    editingVisit?.let { v ->
+        VisitEditSheet(
+            vm = vm,
+            visit = v,
+            onAiSummarize = { current ->
+                editingVisit = null
+                requireAiAppThen { summarizingVisit = current }
             },
-            onDismiss = { aiTutorial = false },
+            onDismiss = { editingVisit = null },
+        )
+    }
+    summarizingVisit?.let { v ->
+        AdviceSummarySheet(vm = vm, visit = v, aiApp = settings.aiApp) { summarizingVisit = null }
+    }
+    pendingAiAction?.let { next ->
+        AiAppPickerSheet(
+            initial = settings.aiApp,
+            confirmLabel = "続ける",
+            onConfirm = { chosen ->
+                vm.setAiApp(chosen)
+                pendingAiAction = null
+                next()
+            },
+            onDismiss = { pendingAiAction = null },
         )
     }
     aiPrompt?.let { p ->
         AiShareSheet(
             vm = vm,
             prompt = p,
-            onShowTutorial = {
-                aiPrompt = null
-                aiTutorial = true
-            },
+            kinds = kinds,
+            aiApp = settings.aiApp,
             onDismiss = { aiPrompt = null },
         )
     }
@@ -206,6 +233,8 @@ private fun PrepPane(
     onEditMemo: (ConsultMemo) -> Unit,
     onClearAi: () -> Unit,
     onOpenVisits: () -> Unit,
+    onEditVisit: (Visit) -> Unit,
+    onSummarizeVisit: (Visit) -> Unit,
     onAi: () -> Unit,
     onPaste: () -> Unit,
 ) {
@@ -333,12 +362,28 @@ private fun PrepPane(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     HorizontalDivider(color = c.line)
                     last.forEach { v ->
+                        var renderedLines by remember(v.id, v.feedback) { mutableStateOf(0) }
+                        val showSummarize = isLongAdvice(v.feedback) || renderedLines >= 3
                         KindStrip(v.kind) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 KindBadge(v.kind)
-                                Text(parseDate(v.date).mdw(), fontSize = 13.sp, color = c.muted)
+                                Text(parseDate(v.date).mdw(), fontSize = 13.sp, color = c.muted, modifier = Modifier.weight(1f))
+                                MiniButton("編集", { onEditVisit(v) })
                             }
-                            Text(v.feedback, fontSize = 15.sp)
+                            Text(
+                                v.feedback,
+                                fontSize = 15.sp,
+                                onTextLayout = { renderedLines = it.lineCount },
+                            )
+                            if (showSummarize) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    MiniButton("AIで要約", { onSummarizeVisit(v) }, icon = AppIcons.Ai, tone = Tone.Accent)
+                                }
+                            }
                         }
                     }
                 }

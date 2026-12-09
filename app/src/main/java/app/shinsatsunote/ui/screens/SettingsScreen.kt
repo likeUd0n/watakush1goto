@@ -70,6 +70,7 @@ fun SettingsScreen(vm: AppViewModel, settings: AppSettings, onBack: () -> Unit) 
     var notifAllowed by remember { mutableStateOf(hasNotificationPermission(context)) }
     var timePicker by remember { mutableStateOf<ReminderKind?>(null) }
     var intervalPicker by remember { mutableStateOf<String?>(null) }
+    var aiAppPickerOpen by remember { mutableStateOf(false) }
     val requestNotifPermission = rememberNotificationPermissionRequester()
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
@@ -130,6 +131,15 @@ fun SettingsScreen(vm: AppViewModel, settings: AppSettings, onBack: () -> Unit) 
             } else {
                 EmptyText("間隔を設定しておくと、記録するときに次の予定日が自動で入ります。")
             }
+        }
+
+        AppCard {
+            CardTitle("AI連携")
+            SetRow(
+                title = "使うAIアプリ",
+                value = if (settings.aiAppSelected) settings.aiApp.label else "未設定",
+            ) { aiAppPickerOpen = true }
+            EmptyText("「AIで整理」や「アドバイスを要約」で開くアプリを選べます。")
         }
 
         AppCard {
@@ -317,6 +327,19 @@ fun SettingsScreen(vm: AppViewModel, settings: AppSettings, onBack: () -> Unit) 
                 vm.setRemindMin(kind, it[0])
                 timePicker = null
             },
+        )
+    }
+
+    if (aiAppPickerOpen) {
+        AiAppPickerSheet(
+            initial = settings.aiApp,
+            confirmLabel = "保存",
+            onConfirm = { chosen ->
+                vm.setAiApp(chosen)
+                aiAppPickerOpen = false
+                vm.toast("使うAIアプリを「${chosen.label}」にしました")
+            },
+            onDismiss = { aiAppPickerOpen = false },
         )
     }
 }

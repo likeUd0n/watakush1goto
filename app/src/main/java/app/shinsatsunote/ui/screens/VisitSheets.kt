@@ -52,6 +52,7 @@ import app.shinsatsunote.data.Appointment
 import app.shinsatsunote.data.ConsultMemo
 import app.shinsatsunote.data.Kind
 import app.shinsatsunote.data.Priority
+import app.shinsatsunote.data.Visit
 import app.shinsatsunote.domain.daysLeft
 import app.shinsatsunote.domain.hm
 import app.shinsatsunote.domain.key
@@ -62,6 +63,7 @@ import app.shinsatsunote.domain.parseDate
 import app.shinsatsunote.domain.weekdayJ
 import app.shinsatsunote.ui.AppViewModel
 import app.shinsatsunote.ui.components.AppSheet
+import app.shinsatsunote.ui.components.Chevron
 import app.shinsatsunote.ui.components.KindBadge
 import app.shinsatsunote.ui.components.MiniButton
 import app.shinsatsunote.ui.components.NoteField
@@ -437,6 +439,81 @@ fun VisitFormSheet(
     }
 }
 
+// ---- 過去の記録の編集 ----
+@Composable
+fun VisitEditSheet(
+    vm: AppViewModel,
+    visit: Visit,
+    onAiSummarize: ((Visit) -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    var date by remember(visit.id) { mutableStateOf(parseDate(visit.date)) }
+    var feedback by remember(visit.id) { mutableStateOf(if (visit.feedback == "-") "" else visit.feedback) }
+    val c = AppTheme.colors
+
+    AppSheet(
+        title = "アドバイスを直す",
+        onDismiss = onDismiss,
+        headerEnd = { CompactDatePill(date) { date = it } },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KindBadge(visit.kind)
+            if (visit.talkedSummary != "-" && visit.talkedSummary.isNotBlank()) {
+                Text(
+                    visit.talkedSummary,
+                    fontSize = 13.sp,
+                    color = c.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Text("アドバイス", style = MaterialTheme.typography.titleSmall)
+        NoteField(
+            value = feedback,
+            onValueChange = { feedback = it },
+            label = "アドバイス",
+            placeholder = "言われたこと・気になったことをメモ",
+            minLines = 4,
+        )
+        if (onAiSummarize != null && app.shinsatsunote.domain.isLongAdvice(feedback)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                MiniButton(
+                    "AIで要約",
+                    {
+                        val current = visit.copy(date = date.key(), feedback = feedback.trim().ifBlank { "-" })
+                        onAiSummarize(current)
+                    },
+                    icon = AppIcons.Ai,
+                    tone = Tone.Accent,
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MiniButton(
+                "消す",
+                {
+                    vm.deleteVisit(visit)
+                    onDismiss()
+                },
+                icon = AppIcons.Trash,
+                tone = Tone.Warm,
+            )
+            Box(Modifier.weight(1f))
+            SubButton("やめる", onDismiss)
+            PrimaryButton("保存", {
+                vm.updateVisit(visit, date.key(), feedback)
+                onDismiss()
+            })
+        }
+    }
+}
+
 // ---- 過去の記録と話したこと ----
 @Composable
 fun VisitsSheet(
@@ -444,22 +521,38 @@ fun VisitsSheet(
     data: AppData,
     settings: AppSettings,
     onAddVisit: () -> Unit,
+    onEditVisit: (Visit) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = AppTheme.colors
     val title = if (settings.kinds.size == 1) "過去の${Kind.label(settings.kinds[0])}" else "過去の記録"
     AppSheet(title, onDismiss) {
-        Text("記録", style = MaterialTheme.typography.titleSmall)
+        Text("記録（タップで編集）", style = MaterialTheme.typography.titleSmall)
         val visits = data.visits.filter { it.kind in settings.kinds }
         if (visits.isEmpty()) Text("なし", style = MaterialTheme.typography.bodySmall)
-        visits.forEach { v ->
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(parseDate(v.date).mdw(), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    KindBadge(v.kind)
+        visits.forEachIndexed { idx, v ->
+            if (idx > 0) HorizontalDivider(color = c.line)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { onEditVisit(v) }
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "${parseDate(v.date).mdw()} ${Kind.label(v.kind)} ${v.feedback}（押すと直せます）"
+                    }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(parseDate(v.date).mdw(), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        KindBadge(v.kind)
+                    }
+                    Text(v.talkedSummary, fontSize = 13.sp, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(v.feedback, fontSize = 14.sp, color = c.accent, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
-                Text(v.talkedSummary, fontSize = 14.sp)
-                Text(v.feedback, fontSize = 14.sp, color = c.accent)
+                Chevron()
             }
         }
         MiniButton("＋ 予定になかった日を記録", onAddVisit)

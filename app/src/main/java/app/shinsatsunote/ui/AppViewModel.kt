@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.shinsatsunote.data.AiApp
 import app.shinsatsunote.data.AppData
 import app.shinsatsunote.data.Appointment
 import app.shinsatsunote.data.AppDatabase
@@ -25,6 +26,7 @@ import app.shinsatsunote.data.ReminderScheduler
 import app.shinsatsunote.data.Repository
 import app.shinsatsunote.data.SettingsRepository
 import app.shinsatsunote.data.SleepRecord
+import app.shinsatsunote.data.Visit
 import app.shinsatsunote.data.VisitInterval
 import app.shinsatsunote.domain.hm
 import app.shinsatsunote.domain.looksLikeCrisis
@@ -175,6 +177,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             toast("記録しました")
         }
 
+    fun updateVisit(visit: Visit, date: String, feedback: String, toastMessage: String = "直しました") =
+        viewModelScope.launch {
+            val next = visit.copy(date = date, feedback = feedback.trim().ifBlank { "-" })
+            if (next == visit) return@launch
+            repo.updateVisit(next)
+            toast(toastMessage) { repo.restoreVisit(visit) }
+        }
+
+    fun deleteVisit(visit: Visit) = viewModelScope.launch {
+        repo.deleteVisit(visit)
+        toast("消しました") { repo.restoreVisit(visit) }
+    }
+
     fun setAppointments(values: Map<String, Appointment?>) = viewModelScope.launch {
         repo.setAppointments(values)
         toast("予定を保存しました")
@@ -200,6 +215,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setOnboardingDone() = viewModelScope.launch { settingsRepo.setOnboardingDone() }
 
     fun setAiGuideDone() = viewModelScope.launch { settingsRepo.setAiGuideDone() }
+
+    fun setAiApp(app: AiApp) = viewModelScope.launch { settingsRepo.setAiApp(app) }
 
     fun setRemindOn(kind: ReminderKind, on: Boolean, showToast: Boolean = false) = viewModelScope.launch {
         settingsRepo.setRemindOn(kind, on)
